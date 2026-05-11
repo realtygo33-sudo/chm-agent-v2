@@ -1,0 +1,284 @@
+{
+  "name": "CHM | Extractor Enriquecido V2",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "0 14,19,23 * * *"
+            }
+          ]
+        }
+      },
+      "id": "chmext-01",
+      "name": "Cron 3x/día (14·19·23 UTC = 10am·3pm·7pm AST)",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.1,
+      "position": [200, 300]
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "https://charliesmotors.com/vehiculos/",
+        "options": {
+          "timeout": 30000,
+          "response": {
+            "response": {
+              "responseFormat": "text",
+              "outputPropertyName": "data"
+            }
+          }
+        }
+      },
+      "id": "chmext-02",
+      "name": "Fetch Inventory Page",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.1,
+      "position": [440, 300],
+      "onError": "continueRegularOutput",
+      "notes": "⚠️ AJUSTAR URL si el inventario no está en /inventario. Probar: /carros-en-venta, /stock, /vehiculos"
+    },
+    {
+      "parameters": {
+        "jsCode": "// ══════════════════════════════════════════════════════\n// CHM EXTRACTOR: Extraer URLs de vehículos del HTML\n// Patrón: /detalle-vehiculo/?id=XXXXXX\n// ══════════════════════════════════════════════════════\nconst item = $input.first().json;\nconst html = item.data || item.body || (typeof item === 'string' ? item : '');\n\nif (!html || html.length < 500) {\n  return [{\n    json: {\n      _error: true,\n      msg: 'HTML vacío o demasiado corto. Verificar URL del inventario.',\n      html_len: html ? html.length : 0\n    }\n  }];\n}\n\nconst BASE = 'https://charliesmotors.com';\nconst seen = new Set();\nconst urls = [];\n\n// Patrón principal: /detalle-vehiculo/?id=XXXXXX\nconst p1 = /href=[\"']((?:https:\\/\\/charliesmotors\\.com)?\\/detalle-vehiculo\\/\\?id=\\d+)[\"']/gi;\n// Fallback: cualquier href con detalle-vehiculo\nconst p2 = /href=[\"']([^\"']*\\/detalle-vehiculo\\/[^\"'#\\s]*)[\"']/gi;\n\nfor (const pat of [p1, p2]) {\n  const r = new RegExp(pat.source, pat.flags);\n  let m;\n  while ((m = r.exec(html)) !== null) {\n    let u = m[1].trim();\n    if (!u.startsWith('http')) u = BASE + (u.startsWith('/') ? u : '/' + u);\n    if (!seen.has(u) && u.includes('charliesmotors.com')) {\n      seen.add(u);\n      urls.push(u);\n    }\n  }\n}\n\nconsole.log(`CHM Extractor: ${urls.length} URLs de vehículos encontradas`);\n\nif (urls.length === 0) {\n  return [{\n    json: {\n      _error: true,\n      msg: '⚠️ Sin URLs. Revisar patrones regex en este Code node o estructura del sitio.',\n      html_sample: html.substring(0, 1500)\n    }\n  }];\n}\n\nreturn urls.slice(0, 500).map(u => ({\n  json: { vehicle_url: u, scraped_at: new Date().toISOString() }\n}));"
+      },
+      "id": "chmext-03",
+      "name": "Extract Vehicle URLs",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [680, 300]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": { "caseSensitive": true, "leftValue": "", "typeValidation": "strict" },
+          "conditions": [
+            {
+              "id": "has-error",
+              "leftValue": "={{ $json._error }}",
+              "rightValue": true,
+              "operator": { "type": "boolean", "operation": "notEquals" }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "chmext-04",
+      "name": "URLs encontradas?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [900, 300]
+    },
+    {
+      "parameters": {
+        "batchSize": 5,
+        "options": {}
+      },
+      "id": "chmext-05",
+      "name": "Split Batches (5)",
+      "type": "n8n-nodes-base.splitInBatches",
+      "typeVersion": 3,
+      "position": [1120, 220]
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "={{ $json.vehicle_url }}",
+        "options": {
+          "timeout": 25000,
+          "response": {
+            "response": {
+              "responseFormat": "text",
+              "outputPropertyName": "data"
+            }
+          }
+        }
+      },
+      "id": "chmext-06",
+      "name": "Fetch Vehicle Detail",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.1,
+      "position": [1340, 220],
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "const item = $input.first().json;\nconst html = item.data || item.body || '';\nconst vehicleUrl = item.vehicle_url || '';\n\nif (!html || html.length < 200) {\n  return [{ json: { _skip: true, vehicle_url: vehicleUrl, error: 'HTML corto' } }];\n}\n\nconst clean = s => s ? s.replace(/<[^>]+>/g, '').replace(/\\s+/g, ' ').replace(/&amp;/g, '&').replace(/&nbsp;/g, ' ').replace(/&#\\d+;/g, '').trim() : null;\n\n// Nombre completo desde <h1>\nconst h1M = html.match(/<h1[^>]*>([^<]{5,150})<\\/h1>/i);\nconst titulo = clean(h1M ? h1M[1] : null);\n\n// Marca, Modelo, Año desde el H1 (ej: \"Kia Sportage Luxury 2027\")\nconst MARCAS = ['Toyota','Kia','Mazda','BMW','Mercedes-Benz','Mercedes','Lexus','Geely',\n  'Jetour','Forthing','Bestune','Hyundai','Honda','Tesla','BYD','Ford',\n  'Volvo','Porsche','Maserati','JAC','Peugeot','Nissan','Chevrolet'];\nlet marca = null, modelo = null, anio = null;\n\nif (titulo) {\n  const yearMatches = titulo.match(/\\b(20\\d{2})\\b/g);\n  if (yearMatches) anio = parseInt(yearMatches[yearMatches.length - 1]);\n  for (const m of MARCAS) {\n    const re = new RegExp('\\\\b' + m.replace(/-/g, '[-\\\\s]') + '\\\\b', 'i');\n    if (re.test(titulo)) {\n      marca = m;\n      modelo = titulo.replace(re, '').replace(/\\b(20\\d{2})\\b/g, '').replace(/\\s+/g, ' ').trim() || null;\n      if (modelo) modelo = modelo.substring(0, 50);\n      break;\n    }\n  }\n}\n\n// Precio desde <h2> que contenga US$ o $\nlet precioUsd = null;\nconst h2Re = /<h2[^>]*>([^<]*(?:US\\$|\\$)[^<]*)<\\/h2>/gi;\nlet h2m;\nwhile ((h2m = h2Re.exec(html)) !== null) {\n  const numM = h2m[1].match(/[\\d,\\.]{4,}/);\n  if (numM) { precioUsd = parseFloat(numM[0].replace(/,/g, '')); break; }\n}\n\n// Datos técnicos desde pares div.col-xs-6\nconst specs = {};\nconst colRe = /<div[^>]*class=[\"'][^\"']*col-xs-6[^\"']*[\"'][^>]*>([\\s\\S]*?)<\\/div>\\s*<div[^>]*class=[\"'][^\"']*col-xs-6[^\"']*[\"'][^>]*>([\\s\\S]*?)<\\/div>/gi;\nlet cp;\nwhile ((cp = colRe.exec(html)) !== null) {\n  const label = clean(cp[1]).toLowerCase().replace(/:$/, '').trim();\n  const value = clean(cp[2]);\n  if (label && value && value.length < 80) specs[label] = value;\n}\nconst getSpec = (...keys) => { for (const k of keys) { if (specs[k]) return specs[k]; } return null; };\nconst motor       = getSpec('motor', 'engine');\nconst combustible = getSpec('combustible', 'fuel', 'tipo de combustible');\nconst transmision = getSpec('transmisión', 'transmision', 'transmission');\nconst traccion    = getSpec('tracción', 'traccion', 'traction', 'drive');\nconst condicion   = getSpec('condición', 'condicion', 'condition', 'estado');\n\n// Fotos: img dentro de div.content-slide, fallback supercarros.com\nconst photoSet = new Set();\nconst slideRe = /class=[\"'][^\"']*content-slide[^\"']*[\"'][\\s\\S]{0,200}?<img[^>]+src=[\"']([^\"']+)[\"']/gi;\nlet sm;\nwhile ((sm = slideRe.exec(html)) !== null) {\n  const u = sm[1];\n  if (u && u.length > 10 && !/placeholder|logo|icon/i.test(u)) photoSet.add(u);\n}\nif (photoSet.size === 0) {\n  const imgRe = /src=[\"'](https:\\/\\/img\\.supercarros\\.com[^\"']+\\.(?:jpg|jpeg|png|webp)[^\"']*)[\"']/gi;\n  let im;\n  while ((im = imgRe.exec(html)) !== null) photoSet.add(im[1]);\n}\nconst fotos = Array.from(photoSet).slice(0, 10);\n\n// vehicle_id desde ?id=XXXXXX\nlet vehicleId = null;\nconst idM = vehicleUrl.match(/[?&]id=(\\d+)/);\nif (idM) vehicleId = idM[1];\n\nreturn [{ json: {\n  vehicle_url: vehicleUrl,\n  nombre_vehiculo: titulo,\n  marca, modelo, anio,\n  precio_usd: precioUsd,\n  motor: motor ? motor.substring(0, 50) : null,\n  transmision: transmision ? transmision.substring(0, 20) : null,\n  traccion: traccion ? traccion.substring(0, 20) : null,\n  combustible: combustible ? combustible.substring(0, 20) : null,\n  condicion: condicion ? condicion.substring(0, 20) : null,\n  fotos_urls: fotos,\n  url_imagen: fotos[0] || null,\n  vehicle_id: vehicleId || null,\n  _skip: false\n} }];"
+      },
+      "id": "chmext-07",
+      "name": "Parse & Normalize Vehicle Data",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1560, 220]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "WITH existing AS (\n  SELECT id FROM inventario_charlies\n  WHERE (vehicle_id IS NOT NULL AND vehicle_id = $1)\n     OR (\n       LOWER(COALESCE(marca,'__')) = LOWER(COALESCE($2,'__'))\n       AND LOWER(COALESCE(modelo,'__')) = LOWER(COALESCE($3,'__'))\n       AND COALESCE(anio::text,'0') = COALESCE($4,'0')\n     )\n  LIMIT 1\n),\nupd AS (\n  UPDATE inventario_charlies SET\n    nombre_vehiculo = COALESCE($5, nombre_vehiculo),\n    url_web         = $6,\n    url_imagen      = COALESCE($7, url_imagen),\n    marca           = COALESCE($2, marca),\n    modelo          = COALESCE($3, modelo),\n    anio            = CASE WHEN $4 IS NOT NULL THEN $4::integer ELSE anio END,\n    precio_usd      = CASE WHEN $8 IS NOT NULL THEN $8::numeric ELSE precio_usd END,\n    motor           = COALESCE($9,  motor),\n    transmision     = COALESCE($10, transmision),\n    traccion        = COALESCE($11, traccion),\n    combustible     = COALESCE($12, combustible),\n    condicion       = COALESCE($13, condicion),\n    vehicle_id      = COALESCE($1,  vehicle_id),\n    fotos_extra     = COALESCE($14::jsonb, fotos_extra)\n  WHERE id = (SELECT id FROM existing)\n  RETURNING id, 'updated' AS action\n),\nins AS (\n  INSERT INTO inventario_charlies\n    (nombre_vehiculo, url_web, url_imagen, marca, modelo, anio,\n     precio_usd, motor, transmision, traccion, combustible, condicion,\n     vehicle_id, fotos_extra, media_status)\n  SELECT $5,$6,$7,$2,$3,\n         CASE WHEN $4 IS NOT NULL THEN $4::integer ELSE NULL END,\n         CASE WHEN $8 IS NOT NULL THEN $8::numeric ELSE NULL END,\n         $9,$10,$11,$12,$13,$1,$14::jsonb,'pendiente'\n  WHERE NOT EXISTS (SELECT 1 FROM existing)\n  RETURNING id, 'inserted' AS action\n)\nSELECT id, action FROM upd\nUNION ALL SELECT id, action FROM ins;",
+        "options": {
+          "queryReplacement": "={{ [\n  $json.vehicle_id || null,\n  $json.marca || null,\n  $json.modelo || null,\n  $json.anio ? String($json.anio) : null,\n  $json.nombre_vehiculo || null,\n  $json.vehicle_url || null,\n  $json.url_imagen || null,\n  $json.precio_usd ? String($json.precio_usd) : null,\n  $json.motor || null,\n  $json.transmision || null,\n  $json.traccion || null,\n  $json.combustible || null,\n  $json.condicion || null,\n  JSON.stringify($json.fotos_urls || [])\n] }}"
+        }
+      },
+      "id": "chmext-08",
+      "name": "Upsert Vehicle to DB",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.4,
+      "position": [1780, 220],
+      "credentials": {
+        "postgres": {
+          "id": "POSTGRES_CRED_ID",
+          "name": "realtygo_postgres"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT * FROM auto_aprender_catalogo();",
+        "options": {}
+      },
+      "id": "chmext-09",
+      "name": "Auto-learn Catálogo",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.4,
+      "position": [1340, 460],
+      "credentials": {
+        "postgres": {
+          "id": "POSTGRES_CRED_ID",
+          "name": "realtygo_postgres"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT COUNT(*) AS total_pendientes,\n       ARRAY_AGG(id ORDER BY id) AS vehicle_ids,\n       ARRAY_AGG(fotos_extra ORDER BY id) AS fotos_list\nFROM inventario_charlies\nWHERE media_status = 'pendiente'\n  AND fotos_extra IS NOT NULL\n  AND jsonb_array_length(fotos_extra) > 0;",
+        "options": {}
+      },
+      "id": "chmext-10",
+      "name": "Count Pending Media",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.4,
+      "position": [1560, 460],
+      "credentials": {
+        "postgres": {
+          "id": "POSTGRES_CRED_ID",
+          "name": "realtygo_postgres"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": { "caseSensitive": true, "leftValue": "", "typeValidation": "strict" },
+          "conditions": [
+            {
+              "id": "has-pending",
+              "leftValue": "={{ $json.total_pendientes }}",
+              "rightValue": 0,
+              "operator": { "type": "number", "operation": "gt" }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "chmext-11",
+      "name": "Hay vehículos sin media?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [1780, 460]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://realtygo-n8n.jk7rr3.easypanel.host/webhook/chm-media-generator",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ { vehicle_ids: $json.vehicle_ids, fotos_list: $json.fotos_list, total: $json.total_pendientes } }}",
+        "options": { "timeout": 10000 }
+      },
+      "id": "chmext-12",
+      "name": "Trigger Media Generator",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.1,
+      "position": [2000, 380],
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Log resumen de la ejecución del Extractor\nconst mediaResult = $input.first ? $input.first().json : {};\nconsole.log('CHM Extractor completado:', JSON.stringify(mediaResult));\nreturn [{\n  json: {\n    status: 'extractor_completado',\n    timestamp: new Date().toISOString(),\n    media_trigger: mediaResult\n  }\n}];"
+      },
+      "id": "chmext-13",
+      "name": "Log Completado",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [2000, 540]
+    }
+  ],
+  "connections": {
+    "Cron 3x/día (14·19·23 UTC = 10am·3pm·7pm AST)": {
+      "main": [[{ "node": "Fetch Inventory Page", "type": "main", "index": 0 }]]
+    },
+    "Fetch Inventory Page": {
+      "main": [[{ "node": "Extract Vehicle URLs", "type": "main", "index": 0 }]]
+    },
+    "Extract Vehicle URLs": {
+      "main": [[{ "node": "URLs encontradas?", "type": "main", "index": 0 }]]
+    },
+    "URLs encontradas?": {
+      "main": [
+        [{ "node": "Split Batches (5)", "type": "main", "index": 0 }],
+        []
+      ]
+    },
+    "Split Batches (5)": {
+      "main": [
+        [{ "node": "Auto-learn Catálogo", "type": "main", "index": 0 }],
+        [{ "node": "Fetch Vehicle Detail", "type": "main", "index": 0 }]
+      ]
+    },
+    "Fetch Vehicle Detail": {
+      "main": [[{ "node": "Parse & Normalize Vehicle Data", "type": "main", "index": 0 }]]
+    },
+    "Parse & Normalize Vehicle Data": {
+      "main": [[{ "node": "Upsert Vehicle to DB", "type": "main", "index": 0 }]]
+    },
+    "Upsert Vehicle to DB": {
+      "main": [[{ "node": "Split Batches (5)", "type": "main", "index": 0 }]]
+    },
+    "Auto-learn Catálogo": {
+      "main": [[{ "node": "Count Pending Media", "type": "main", "index": 0 }]]
+    },
+    "Count Pending Media": {
+      "main": [[{ "node": "Hay vehículos sin media?", "type": "main", "index": 0 }]]
+    },
+    "Hay vehículos sin media?": {
+      "main": [
+        [{ "node": "Trigger Media Generator", "type": "main", "index": 0 }],
+        [{ "node": "Log Completado", "type": "main", "index": 0 }]
+      ]
+    },
+    "Trigger Media Generator": {
+      "main": [[{ "node": "Log Completado", "type": "main", "index": 0 }]]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "saveManualExecutions": true,
+    "callerPolicy": "workflowsFromSameOwner",
+    "errorWorkflow": ""
+  },
+  "versionId": "chm-ext-v2-2026",
+  "meta": {
+    "templateCredsSetupCompleted": false,
+    "instanceId": ""
+  },
+  "tags": [{ "name": "CHM v2" }],
+  "notes": "⚠️ ANTES DE ACTIVAR:\n1. Configurar credencial 'realtygo_postgres' con DB realtygo\n2. Verificar URL del inventario en nodo 'Fetch Inventory Page'\n3. Probar ejecución manual y revisar logs del nodo 'Extract Vehicle URLs'\n4. Confirmar que los patrones de extracción capturan los datos correctamente"
+}

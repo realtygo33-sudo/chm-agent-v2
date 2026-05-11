@@ -1,0 +1,325 @@
+{
+  "name": "CHM Agent v2.2 — Evaluación Trade-in",
+  "active": false,
+  "settings": { "executionOrder": "v1" },
+  "pinData": {},
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "chm-tradein-eval",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "t01",
+      "name": "Webhook: Trade-in Eval",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [100, 400],
+      "webhookId": "chm-tradein-eval-wh"
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={\"status\": \"received\", \"processing\": true}",
+        "options": { "responseCode": 200 }
+      },
+      "id": "t02",
+      "name": "Respond 200 (async)",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [300, 400]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Valida el payload del workflow principal\nconst raw = $input.first().json.body || $input.first().json;\n\nconst sender_phone    = raw.sender_phone;\nconst fotos           = Array.isArray(raw.fotos) ? raw.fotos.slice(0, 8) : [];\nconst datos_tradein   = raw.datos_tradein || {};\nconst phone_number_id = raw.phone_number_id || '936140748825047';\nconst nombre          = raw.nombre || null;\nconst lead_score      = raw.lead_score || 0;\nconst nivel_lead      = raw.nivel_lead || 'FRIO';\nconst vehiculo_interes= raw.vehiculo_interes || null;\nconst lead_datos      = raw.lead_datos || {};\n\nif (!sender_phone) return [{ json: { _skip: true, error: 'sender_phone requerido' } }];\nif (fotos.length === 0) return [{ json: { _skip: true, error: 'fotos array vacío' } }];\n\n// Primera foto para vision eval\nconst primera_foto = fotos[0];\n\nreturn [{ json: {\n  sender_phone,\n  nombre,\n  lead_score,\n  nivel_lead,\n  vehiculo_interes,\n  datos_tradein,\n  phone_number_id,\n  lead_datos,\n  fotos,\n  primera_foto,\n  fotos_count: fotos.length,\n  processed_at: new Date().toISOString()\n} }];"
+      },
+      "id": "t03",
+      "name": "Code: Parse & Validate",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [500, 400]
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "={{ 'https://graph.facebook.com/v20.0/' + $json.primera_foto.id }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [{ "name": "Content-Type", "value": "application/json" }]
+        },
+        "options": {}
+      },
+      "id": "t04",
+      "name": "HTTP: Get WA Media URL",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.1,
+      "position": [700, 400],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "WA_BEARER_CRED_ID",
+          "name": "WhatsApp Meta Bearer Token"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "={{ $json.url }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {
+          "response": { "response": { "responseFormat": "file" } }
+        }
+      },
+      "id": "t05",
+      "name": "HTTP: Download Photo Binary",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.1,
+      "position": [900, 400],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "WA_BEARER_CRED_ID",
+          "name": "WhatsApp Meta Bearer Token"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Convierte binary a base64 y recupera el estado completo del paso anterior\nconst item = $input.first();\nlet parseData = {};\ntry { parseData = $('Code: Parse & Validate').first().json; } catch(e) {}\n\n// Extraer base64 del dato binario descargado\nlet foto_base64 = null;\nlet foto_mime   = parseData.primera_foto?.mime_type || 'image/jpeg';\n\nif (item.binary?.data) {\n  foto_base64 = item.binary.data.data || item.binary.data;\n} else if (item.json?.body) {\n  // fallback si viene como string\n  const b = Buffer.from(item.json.body);\n  foto_base64 = b.toString('base64');\n}\n\nconst foto_url = $('HTTP: Get WA Media URL').first().json?.url || null;\n\nreturn [{ json: {\n  ...parseData,\n  foto_base64,\n  foto_mime,\n  foto_url,\n  foto_id: parseData.primera_foto?.id || null,\n  foto_binary_ok: !!foto_base64\n} }];"
+      },
+      "id": "t06",
+      "name": "Code: Prep Base64 + State",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1100, 400]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "INSERT INTO chm_trade_in_fotos\n  (sender_phone, media_id, file_path, procesada, created_at)\nSELECT\n  $1, unnest($2::text[]), NULL, false, NOW()\nON CONFLICT DO NOTHING",
+        "options": {
+          "queryReplacement": "={{ [\n  $json.sender_phone,\n  $json.fotos.map(f => f.id || f)\n] }}"
+        }
+      },
+      "id": "t07",
+      "name": "PG: Insert Trade-in Fotos",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.4,
+      "position": [1300, 400],
+      "credentials": {
+        "postgres": { "id": "mmfh11Zh1Hs0M63N", "name": "realtygo_postgres" }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "// Gemini Vision Eval — 3 intentos con backoff 5s/15s/30s\n// ⚠️  REEMPLAZA GEMINI_API_KEY_AQUI con tu clave de API de Gemini\nconst GEMINI_API_KEY = 'GEMINI_API_KEY_AQUI';\n\nlet stateData = {};\ntry { stateData = $('Code: Prep Base64 + State').first().json; } catch(e) {}\n\nconst allItems = $input.all();\nconst item = allItems.length > 0 ? allItems[0].json : stateData;\n\nconst foto_base64 = item.foto_base64 || stateData.foto_base64;\nconst foto_mime   = item.foto_mime   || stateData.foto_mime || 'image/jpeg';\nconst datos       = item.datos_tradein || stateData.datos_tradein || {};\n\nif (!foto_base64) {\n  return [{ json: { ...stateData, vision_ok: false, vision_error: 'no_binary_data', vision_model: 'gemini-skipped' } }];\n}\n\nconst PROMPT = `Eres evaluador de vehículos trade-in para Charlie's Motors, Santiago, RD.\nAnaliza esta foto. Datos declarados: Marca: ${datos.marca||'N/A'} | Modelo: ${datos.modelo||'N/A'} | Año: ${datos.anio||'N/A'} | Km: ${datos.km ? Number(datos.km).toLocaleString() : 'N/A'}.\n\nResponde SOLO con JSON válido (sin markdown):\n{\"estado_general\":\"bueno|regular|golpeado\",\"detalles\":{\"golpes_abolladuras\":\"descripción o ninguno visible\",\"oxido\":\"descripción o ninguno visible\",\"llantas\":\"estado visible\",\"interior_visible\":\"descripción o no visible\",\"carroceria\":\"descripción general\"},\"anio_aparente\":\"estimado o null\",\"km_aparente\":\"rango estimado o null\",\"observaciones\":\"notas para el asesor\",\"rango_valor_sugerido_usd\":\"rango USD o requiere inspección presencial\"}`;\n\nconst sleep = ms => new Promise(r => setTimeout(r, ms));\nconst delays = [0, 5000, 15000];\n\nfor (let i = 0; i < 3; i++) {\n  if (i > 0) await sleep(delays[i]);\n  try {\n    const resp = await $helpers.httpRequest({\n      method: 'POST',\n      url: `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=${GEMINI_API_KEY}`,\n      headers: { 'Content-Type': 'application/json' },\n      body: JSON.stringify({\n        contents: [{ parts: [\n          { text: PROMPT },\n          { inlineData: { mimeType: foto_mime, data: foto_base64 } }\n        ] }],\n        generationConfig: { temperature: 0.2, maxOutputTokens: 800 }\n      })\n    });\n    const text = resp.candidates?.[0]?.content?.parts?.[0]?.text || '';\n    const match = text.match(/\\{[\\s\\S]*\\}/);\n    if (!match) throw new Error('No JSON in response');\n    const parsed = JSON.parse(match[0]);\n    return [{ json: { ...stateData, vision_ok: true, vision_model: 'gemini-2.0-flash', vision_attempt: i + 1, eval_result: parsed } }];\n  } catch(e) {\n    if (i === 2) {\n      return [{ json: { ...stateData, vision_ok: false, vision_error: e.message, vision_model: 'gemini-failed', vision_attempt: 3 } }];\n    }\n  }\n}"
+      },
+      "id": "t08",
+      "name": "Code: Gemini Vision Eval",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1500, 400]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": { "caseSensitive": true, "leftValue": "", "typeValidation": "strict" },
+          "conditions": [
+            {
+              "id": "gemini-ok",
+              "leftValue": "={{ $json.vision_ok }}",
+              "rightValue": true,
+              "operator": { "type": "boolean", "operation": "equals" }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "t09",
+      "name": "IF: Gemini OK?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [1700, 400]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "// Claude Haiku Vision Fallback — 3 intentos con backoff 5s/15s/30s\n// ⚠️  REEMPLAZA ANTHROPIC_API_KEY_AQUI con tu clave de Anthropic\nconst ANTHROPIC_API_KEY = 'ANTHROPIC_API_KEY_AQUI';\n\nconst item = $input.first().json;\nconst foto_base64 = item.foto_base64;\nconst foto_mime   = item.foto_mime || 'image/jpeg';\nconst datos       = item.datos_tradein || {};\n\nif (!foto_base64) {\n  return [{ json: { ...item, vision_ok: false, vision_error: 'no_binary_data', vision_model: 'haiku-skipped' } }];\n}\n\nconst PROMPT = `Eres evaluador de vehículos trade-in para Charlie's Motors, Santiago, RD. Analiza esta foto de un vehículo que el cliente quiere dar en parte de pago. Datos declarados: Marca: ${datos.marca||'N/A'}, Modelo: ${datos.modelo||'N/A'}, Año: ${datos.anio||'N/A'}, Km: ${datos.km||'N/A'}.\n\nResponde SOLO con JSON válido sin markdown:\n{\"estado_general\":\"bueno|regular|golpeado\",\"detalles\":{\"golpes_abolladuras\":\"descripción\",\"oxido\":\"descripción\",\"llantas\":\"estado\",\"interior_visible\":\"descripción\",\"carroceria\":\"descripción\"},\"anio_aparente\":\"estimado\",\"km_aparente\":\"rango\",\"observaciones\":\"notas\",\"rango_valor_sugerido_usd\":\"rango USD\"}`;\n\nconst sleep = ms => new Promise(r => setTimeout(r, ms));\nconst delays = [0, 5000, 15000];\n\nfor (let i = 0; i < 3; i++) {\n  if (i > 0) await sleep(delays[i]);\n  try {\n    const resp = await $helpers.httpRequest({\n      method: 'POST',\n      url: 'https://api.anthropic.com/v1/messages',\n      headers: {\n        'x-api-key': ANTHROPIC_API_KEY,\n        'anthropic-version': '2023-06-01',\n        'content-type': 'application/json'\n      },\n      body: JSON.stringify({\n        model: 'claude-haiku-4-5-20251001',\n        max_tokens: 800,\n        messages: [{ role: 'user', content: [\n          { type: 'image', source: { type: 'base64', media_type: foto_mime, data: foto_base64 } },\n          { type: 'text', text: PROMPT }\n        ] }]\n      })\n    });\n    const text = resp.content?.[0]?.text || '';\n    const match = text.match(/\\{[\\s\\S]*\\}/);\n    if (!match) throw new Error('No JSON in response');\n    const parsed = JSON.parse(match[0]);\n    return [{ json: { ...item, vision_ok: true, vision_model: 'claude-haiku-4-5', vision_attempt: i + 1, eval_result: parsed } }];\n  } catch(e) {\n    if (i === 2) {\n      return [{ json: { ...item, vision_ok: false, vision_error: e.message, vision_model: 'haiku-failed', vision_attempt: 3 } }];\n    }\n  }\n}"
+      },
+      "id": "t10",
+      "name": "Code: Haiku Vision Fallback",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1900, 580]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": { "caseSensitive": true, "leftValue": "", "typeValidation": "strict" },
+          "conditions": [
+            {
+              "id": "haiku-ok",
+              "leftValue": "={{ $json.vision_ok }}",
+              "rightValue": true,
+              "operator": { "type": "boolean", "operation": "equals" }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "t11",
+      "name": "IF: Haiku OK?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [2100, 580]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Todos los LLMs fallaron — flag para evaluación manual\nconst item = $input.first().json;\nreturn [{ json: {\n  ...item,\n  vision_ok: false,\n  vision_model: 'all_failed',\n  eval_result: null,\n  manual_eval_required: true,\n  eval_result_placeholder: {\n    estado_general: 'EVALUAR MANUALMENTE',\n    detalles: { golpes_abolladuras: 'N/A', oxido: 'N/A', llantas: 'N/A', interior_visible: 'N/A', carroceria: 'N/A' },\n    anio_aparente: null,\n    km_aparente: null,\n    observaciones: '⚠️ Análisis automático falló. Revisar foto manualmente.',\n    rango_valor_sugerido_usd: 'REQUIERE EVALUACIÓN PRESENCIAL'\n  }\n} }];"
+      },
+      "id": "t12",
+      "name": "Code: Mark Manual Eval",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [2300, 760]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Converge los 3 paths (Gemini OK / Haiku OK / Manual) y construye el reporte\nconst item = $input.first().json;\n\nconst eval_res   = item.eval_result || item.eval_result_placeholder || {};\nconst is_manual  = item.manual_eval_required || false;\nconst model_used = item.vision_model || 'unknown';\nconst nombre     = item.nombre || 'Cliente';\nconst datos      = item.datos_tradein || {};\nconst nivel      = item.nivel_lead || 'N/A';\nconst score      = item.lead_score  || 0;\nconst vehiculo   = item.vehiculo_interes || 'N/A';\n\n// Construir cuerpo del email en HTML\nconst estadoColor = { bueno: '#16a34a', regular: '#d97706', golpeado: '#dc2626', 'EVALUAR MANUALMENTE': '#7c3aed' };\nconst estado = eval_res.estado_general || 'N/A';\nconst color  = estadoColor[estado] || '#6b7280';\nconst det    = eval_res.detalles || {};\n\nconst emailBody = `\n<html><body style=\"font-family:Arial,sans-serif;max-width:680px;margin:0 auto\">\n  <div style=\"background:#0A0E1A;padding:20px;border-radius:8px 8px 0 0\">\n    <h2 style=\"color:#fff;margin:0\">🚗 Evaluación Trade-in — Charlie's Motors</h2>\n    <p style=\"color:#94a3b8;margin:4px 0 0\">${new Date().toLocaleString('es-DO',{timeZone:'America/Santo_Domingo'})}</p>\n  </div>\n\n  <div style=\"padding:20px;border:1px solid #e2e8f0\">\n    <h3 style=\"margin:0 0 12px\">📋 Lead: ${nombre} | ${nivel} | Score: ${score}/100</h3>\n    <p>Interés principal: <b>${vehiculo}</b> | Tel: ${item.sender_phone}</p>\n\n    <hr style=\"border:none;border-top:1px solid #e2e8f0;margin:16px 0\">\n    <h3>🔧 Vehículo para Trade-in</h3>\n    <table style=\"width:100%;border-collapse:collapse\">\n      <tr><td style=\"padding:6px 0;color:#6b7280\">Marca / Modelo</td><td><b>${datos.marca||'N/A'} ${datos.modelo||'N/A'}</b></td></tr>\n      <tr><td style=\"padding:6px 0;color:#6b7280\">Año declarado</td><td>${datos.anio||'N/A'}</td></tr>\n      <tr><td style=\"padding:6px 0;color:#6b7280\">Km declarado</td><td>${datos.km ? Number(datos.km).toLocaleString()+'  km' : 'N/A'}</td></tr>\n    </table>\n\n    <hr style=\"border:none;border-top:1px solid #e2e8f0;margin:16px 0\">\n    <h3>🤖 Evaluación IA — Modelo: ${model_used}</h3>\n    ${is_manual ? '<p style=\"background:#fef3c7;padding:12px;border-radius:6px;border-left:4px solid #d97706\"><b>⚠️ EVALUACIÓN AUTOMÁTICA FALLÓ — REVISAR FOTO MANUALMENTE</b></p>' : ''}\n\n    <table style=\"width:100%;border-collapse:collapse\">\n      <tr><td style=\"padding:6px 0;color:#6b7280\">Estado general</td><td><b style=\"color:${color}\">${estado.toUpperCase()}</b></td></tr>\n      <tr><td style=\"padding:6px 0;color:#6b7280\">Golpes/Abolladuras</td><td>${det.golpes_abolladuras||'N/A'}</td></tr>\n      <tr><td style=\"padding:6px 0;color:#6b7280\">Óxido</td><td>${det.oxido||'N/A'}</td></tr>\n      <tr><td style=\"padding:6px 0;color:#6b7280\">Llantas</td><td>${det.llantas||'N/A'}</td></tr>\n      <tr><td style=\"padding:6px 0;color:#6b7280\">Interior</td><td>${det.interior_visible||'N/A'}</td></tr>\n      <tr><td style=\"padding:6px 0;color:#6b7280\">Carrocería</td><td>${det.carroceria||'N/A'}</td></tr>\n      <tr><td style=\"padding:6px 0;color:#6b7280\">Año aparente</td><td>${eval_res.anio_aparente||'N/A'}</td></tr>\n      <tr><td style=\"padding:6px 0;color:#6b7280\">Km aparente</td><td>${eval_res.km_aparente||'N/A'}</td></tr>\n      <tr><td style=\"padding:6px 0;color:#6b7280\"><b>Valor sugerido</b></td><td><b>${eval_res.rango_valor_sugerido_usd||'N/A'}</b></td></tr>\n    </table>\n\n    <div style=\"background:#f8fafc;padding:12px;border-radius:6px;margin-top:16px\">\n      <b>📝 Observaciones para el asesor:</b><br>${eval_res.observaciones||'N/A'}\n    </div>\n\n    ${item.foto_url ? `<div style=\"margin-top:16px\"><b>📸 Foto:</b> <a href=\"${item.foto_url}\">Ver foto (link expira en 5 min)</a>${item.fotos_count > 1 ? ` + ${item.fotos_count-1} foto(s) adicional(es) en WhatsApp` : ''}</div>` : ''}\n    <p style=\"color:#94a3b8;font-size:12px;margin-top:20px\">Generado por CHM Agent v2.2 — INTERNO — No compartir con el cliente</p>\n  </div>\n</body></html>`;\n\nconst subject = is_manual\n  ? `⚠️ Trade-in MANUAL REQUERIDO — ${datos.marca||'?'} ${datos.modelo||'?'} | ${nombre} (${nivel} ${score}/100)`\n  : `🚗 Trade-in ${estado.toUpperCase()} — ${datos.marca||'?'} ${datos.modelo||'?'} | ${nombre} (${nivel} ${score}/100)`;\n\nreturn [{ json: {\n  ...item,\n  email_subject: subject,\n  email_body:    emailBody,\n  is_manual_eval: is_manual\n} }];"
+      },
+      "id": "t13",
+      "name": "Code: Build Advisor Report",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [2500, 400]
+    },
+    {
+      "parameters": {
+        "sendTo": "realtygo33@gmail.com",
+        "subject": "={{ $json.email_subject }}",
+        "emailType": "html",
+        "message": "={{ $json.email_body }}",
+        "options": {}
+      },
+      "id": "t14",
+      "name": "Gmail: Send Advisor Email",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [2700, 400],
+      "credentials": {
+        "gmailOAuth2": { "id": "GMAIL_CRED_ID", "name": "Gmail Account" }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "UPDATE chm_trade_in_fotos\nSET\n  procesada        = true,\n  descripcion_ia   = $2,\n  angulo_detectado = 'frente'\nWHERE sender_phone = $1\n  AND procesada    = false",
+        "options": {
+          "queryReplacement": "={{ [\n  $json.sender_phone,\n  $json.eval_result ? JSON.stringify($json.eval_result) : $json.is_manual_eval ? 'MANUAL_EVAL_REQUIRED' : null\n] }}"
+        }
+      },
+      "id": "t15",
+      "name": "PG: Mark Fotos Processed",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.4,
+      "position": [2900, 400],
+      "credentials": {
+        "postgres": { "id": "mmfh11Zh1Hs0M63N", "name": "realtygo_postgres" }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "INSERT INTO chm_conversaciones_log\n  (sender_phone, direccion, tipo_mensaje, contenido, paso_en_momento, created_at)\nVALUES\n  ($1, 'IN', 'tradein_eval', $2, 3, NOW())",
+        "options": {
+          "queryReplacement": "={{ [\n  $json.sender_phone,\n  JSON.stringify({ model: $json.vision_model, ok: $json.vision_ok, estado: $json.eval_result?.estado_general || 'manual', fotos: $json.fotos_count })\n] }}"
+        }
+      },
+      "id": "t16",
+      "name": "PG: Log Eval",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.4,
+      "position": [3100, 400],
+      "credentials": {
+        "postgres": { "id": "mmfh11Zh1Hs0M63N", "name": "realtygo_postgres" }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {},
+      "id": "t17",
+      "name": "NoOp: Done",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [3300, 400]
+    }
+  ],
+
+  "connections": {
+    "Webhook: Trade-in Eval": {
+      "main": [[{ "node": "Respond 200 (async)", "type": "main", "index": 0 }]]
+    },
+    "Respond 200 (async)": {
+      "main": [[{ "node": "Code: Parse & Validate", "type": "main", "index": 0 }]]
+    },
+    "Code: Parse & Validate": {
+      "main": [[{ "node": "HTTP: Get WA Media URL", "type": "main", "index": 0 }]]
+    },
+    "HTTP: Get WA Media URL": {
+      "main": [[{ "node": "HTTP: Download Photo Binary", "type": "main", "index": 0 }]]
+    },
+    "HTTP: Download Photo Binary": {
+      "main": [[{ "node": "Code: Prep Base64 + State", "type": "main", "index": 0 }]]
+    },
+    "Code: Prep Base64 + State": {
+      "main": [[{ "node": "PG: Insert Trade-in Fotos", "type": "main", "index": 0 }]]
+    },
+    "PG: Insert Trade-in Fotos": {
+      "main": [[{ "node": "Code: Gemini Vision Eval", "type": "main", "index": 0 }]]
+    },
+    "Code: Gemini Vision Eval": {
+      "main": [[{ "node": "IF: Gemini OK?", "type": "main", "index": 0 }]]
+    },
+    "IF: Gemini OK?": {
+      "main": [
+        [{ "node": "Code: Build Advisor Report",   "type": "main", "index": 0 }],
+        [{ "node": "Code: Haiku Vision Fallback",  "type": "main", "index": 0 }]
+      ]
+    },
+    "Code: Haiku Vision Fallback": {
+      "main": [[{ "node": "IF: Haiku OK?", "type": "main", "index": 0 }]]
+    },
+    "IF: Haiku OK?": {
+      "main": [
+        [{ "node": "Code: Build Advisor Report", "type": "main", "index": 0 }],
+        [{ "node": "Code: Mark Manual Eval",     "type": "main", "index": 0 }]
+      ]
+    },
+    "Code: Mark Manual Eval": {
+      "main": [[{ "node": "Code: Build Advisor Report", "type": "main", "index": 0 }]]
+    },
+    "Code: Build Advisor Report": {
+      "main": [[{ "node": "Gmail: Send Advisor Email", "type": "main", "index": 0 }]]
+    },
+    "Gmail: Send Advisor Email": {
+      "main": [[{ "node": "PG: Mark Fotos Processed", "type": "main", "index": 0 }]]
+    },
+    "PG: Mark Fotos Processed": {
+      "main": [[{ "node": "PG: Log Eval", "type": "main", "index": 0 }]]
+    },
+    "PG: Log Eval": {
+      "main": [[{ "node": "NoOp: Done", "type": "main", "index": 0 }]]
+    }
+  }
+}

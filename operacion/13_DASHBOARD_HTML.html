@@ -1,0 +1,525 @@
+<!DOCTYPE html>
+<!--
+  CHM Dashboard — Charlie's Motors — Agente IA v2.2
+  TOKEN: configurar const DASHBOARD_TOKEN en el script (o window.DASHBOARD_TOKEN antes de cargar)
+  URL secreta: https://realtygo-n8n.jk7rr3.easypanel.host/dashboard-chm-{DASHBOARD_TOKEN}
+  Webhook data: GET https://realtygo-n8n.jk7rr3.easypanel.host/webhook/chm-dashboard-data
+  Despliegue: ver operacion/11_PLAN_MIGRACION.md → sección DASHBOARD
+-->
+<html lang="es" class="dark">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Dashboard Operativo — CHM</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = {
+      darkMode: 'class',
+      theme: {
+        extend: {
+          colors: {
+            navy:   { DEFAULT: '#0A0E1A', card: '#161D2E', border: '#1e2a42', row: '#1a2235' },
+            accent: { DEFAULT: '#2563FF', hover: '#1d4ed8' }
+          }
+        }
+      }
+    };
+  </script>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <style>
+    *, *::before, *::after { box-sizing: border-box; }
+    html, body {
+      margin: 0; padding: 0;
+      background: #0A0E1A;
+      color: #e2e8f0;
+      font-family: 'Inter', system-ui, -apple-system, sans-serif;
+      min-height: 100vh;
+    }
+    .card {
+      background: #161D2E;
+      border-radius: 12px;
+      border: 1px solid #1e2a42;
+    }
+    /* Quality badges */
+    .qbadge { display: inline-flex; align-items: center; gap: 6px; padding: 4px 11px; border-radius: 20px; font-size: 11px; font-weight: 600; letter-spacing: 0.5px; }
+    .qbadge-GREEN   { background: #052e16; color: #4ade80; border: 1px solid #14532d; }
+    .qbadge-YELLOW  { background: #3b1c08; color: #fbbf24; border: 1px solid #78350f; }
+    .qbadge-RED     { background: #3b0808; color: #f87171; border: 1px solid #7f1d1d; }
+    .qbadge-UNKNOWN { background: #1e293b; color: #64748b; border: 1px solid #334155; }
+    /* Tables */
+    table { border-collapse: collapse; width: 100%; }
+    th {
+      font-size: 10px; font-weight: 600; text-transform: uppercase;
+      letter-spacing: 0.8px; color: #475569; padding: 10px 14px;
+      text-align: left; border-bottom: 1px solid #1e2a42;
+    }
+    td { padding: 10px 14px; border-bottom: 1px solid #1a2235; font-size: 13px; color: #cbd5e1; }
+    tr:last-child td { border-bottom: none; }
+    tbody tr:hover td { background: #1a2235; }
+    /* Loading spinner */
+    .spinner {
+      width: 16px; height: 16px;
+      border: 2px solid #1e2a42; border-top-color: #2563FF;
+      border-radius: 50%; animation: spin 0.7s linear infinite;
+    }
+    @keyframes spin { to { transform: rotate(360deg); } }
+    /* Score bar */
+    .score-bar  { height: 4px; border-radius: 2px; background: #1e2a42; flex: 1; min-width: 40px; }
+    .score-fill { height: 100%; border-radius: 2px; transition: width 0.6s ease; }
+    /* Responsive */
+    @media (max-width: 900px) {
+      .grid-4col { grid-template-columns: repeat(2, 1fr) !important; }
+      .grid-main { grid-template-columns: 1fr !important; }
+    }
+    @media (max-width: 500px) {
+      .grid-4col { grid-template-columns: 1fr !important; }
+      .hide-sm   { display: none !important; }
+    }
+  </style>
+</head>
+<body>
+
+<!-- ═══════════════════════════ HEADER ═══════════════════════════════════════ -->
+<header class="card" style="
+  margin: 14px 14px 0;
+  padding: 14px 20px;
+  display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px;
+  position: sticky; top: 14px; z-index: 50;
+  background: rgba(22,29,46,0.96); backdrop-filter: blur(8px);
+">
+  <div style="display: flex; align-items: center; gap: 13px;">
+    <div style="
+      background: #2563FF; border-radius: 10px;
+      width: 38px; height: 38px;
+      display: flex; align-items: center; justify-content: center;
+      font-size: 14px; font-weight: 800; color: #fff; letter-spacing: -0.5px;
+    ">CM</div>
+    <div>
+      <div style="font-size: 14px; font-weight: 700; color: #f1f5f9; line-height: 1.2;">Charlie's Motors</div>
+      <div style="font-size: 10px; color: #475569; letter-spacing: 0.3px;">Agente IA v2.2 — Operaciones</div>
+    </div>
+  </div>
+
+  <div style="display: flex; align-items: center; gap: 14px; flex-wrap: wrap;">
+    <div id="meta-badge" class="qbadge qbadge-UNKNOWN">
+      <span id="meta-dot" style="width: 6px; height: 6px; border-radius: 50%; background: currentColor; display: inline-block;"></span>
+      <span id="meta-text">Meta --</span>
+    </div>
+    <div style="text-align: right; line-height: 1.5;">
+      <div id="ts-updated" style="font-size: 11px; color: #64748b;">--</div>
+      <div id="ts-next"    style="font-size: 10px; color: #334155;">próx. en --</div>
+    </div>
+    <div id="status-wrap" style="display: flex; align-items: center;">
+      <div class="spinner"  id="spin"   style="display: none;"></div>
+      <div id="status-dot" style="width: 8px; height: 8px; border-radius: 50%; background: #334155;"></div>
+    </div>
+  </div>
+</header>
+
+<!-- ═══════════════════════════ MAIN ════════════════════════════════════════ -->
+<main style="padding: 12px 14px 40px;">
+
+  <!-- KPI CARDS ────────────────────────────────────────────────────────────── -->
+  <div class="grid-4col" style="display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; margin-bottom: 12px;">
+
+    <div class="card" style="padding: 18px 20px;">
+      <div style="font-size: 10px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.8px; color: #475569; margin-bottom: 6px;">Conversaciones Activas</div>
+      <div id="k-activas" style="font-size: 38px; font-weight: 800; color: #f1f5f9; line-height: 1; letter-spacing: -1px;">--</div>
+      <div style="font-size: 11px; color: #334155; margin-top: 5px;">últimas 2h</div>
+    </div>
+
+    <div class="card" style="padding: 18px 20px;">
+      <div style="font-size: 10px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.8px; color: #475569; margin-bottom: 6px;">Leads Completados Hoy</div>
+      <div id="k-completados" style="font-size: 38px; font-weight: 800; color: #f1f5f9; line-height: 1; letter-spacing: -1px;">--</div>
+      <div style="font-size: 11px; color: #334155; margin-top: 5px;">desde medianoche</div>
+    </div>
+
+    <div class="card" style="padding: 18px 20px;">
+      <div style="font-size: 10px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.8px; color: #475569; margin-bottom: 6px;">Leads VIP Hoy</div>
+      <div id="k-vip" style="font-size: 38px; font-weight: 800; color: #2563FF; line-height: 1; letter-spacing: -1px;">--</div>
+      <div style="font-size: 11px; color: #334155; margin-top: 5px;">HOT_LEAD + CALIENTE</div>
+    </div>
+
+    <div class="card" style="padding: 18px 20px;">
+      <div style="font-size: 10px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.8px; color: #475569; margin-bottom: 6px;">Costo API Hoy</div>
+      <div id="k-costo" style="font-size: 38px; font-weight: 800; color: #f1f5f9; line-height: 1; letter-spacing: -1px;">--</div>
+      <div style="font-size: 11px; color: #334155; margin-top: 5px;">USD estimado</div>
+    </div>
+
+  </div>
+
+  <!-- CONVERSATIONS + TOP VEHICLES ─────────────────────────────────────────── -->
+  <div class="grid-main" style="display: grid; grid-template-columns: 3fr 2fr; gap: 10px; margin-bottom: 12px;">
+
+    <!-- Active Conversations -->
+    <div class="card" style="overflow: hidden;">
+      <div style="padding: 14px 18px; border-bottom: 1px solid #1e2a42; display: flex; align-items: center; justify-content: space-between;">
+        <div>
+          <div style="font-size: 13px; font-weight: 600; color: #f1f5f9;">Conversaciones Activas</div>
+          <div style="font-size: 10px; color: #475569; margin-top: 1px;">Leads en progreso ahora</div>
+        </div>
+        <span id="conv-badge" class="qbadge qbadge-UNKNOWN">0</span>
+      </div>
+      <div style="overflow-x: auto;">
+        <table>
+          <thead>
+            <tr>
+              <th>Teléfono</th>
+              <th>Nombre</th>
+              <th class="hide-sm">Paso</th>
+              <th class="hide-sm">En paso</th>
+              <th>Score</th>
+              <th>Actividad</th>
+            </tr>
+          </thead>
+          <tbody id="conv-body">
+            <tr><td colspan="6" style="text-align:center; color:#334155; padding: 28px; font-style: italic;">Cargando datos...</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+    <!-- Top Vehicles -->
+    <div class="card" style="overflow: hidden;">
+      <div style="padding: 14px 18px; border-bottom: 1px solid #1e2a42;">
+        <div style="font-size: 13px; font-weight: 600; color: #f1f5f9;">Top Vehículos Consultados</div>
+        <div style="font-size: 10px; color: #475569; margin-top: 1px;">Últimos 7 días</div>
+      </div>
+      <div style="overflow-x: auto;">
+        <table>
+          <thead>
+            <tr>
+              <th>Vehículo</th>
+              <th style="text-align:center;">Consul.</th>
+              <th class="hide-sm" style="text-align:center;">Conv.%</th>
+            </tr>
+          </thead>
+          <tbody id="veh-body">
+            <tr><td colspan="3" style="text-align:center; color:#334155; padding: 28px; font-style: italic;">Cargando datos...</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+  </div>
+
+  <!-- AI SUMMARY + ALERTS ──────────────────────────────────────────────────── -->
+  <div class="grid-main" style="display: grid; grid-template-columns: 3fr 2fr; gap: 10px;">
+
+    <!-- AI Summary -->
+    <div class="card" style="padding: 18px 20px;">
+      <div style="display: flex; align-items: flex-start; justify-content: space-between; margin-bottom: 12px;">
+        <div>
+          <div style="font-size: 13px; font-weight: 600; color: #f1f5f9;">Resumen IA Diario</div>
+          <div style="font-size: 10px; color: #475569; margin-top: 1px;">Generado por Claude Haiku a las 11pm AST</div>
+        </div>
+        <span id="summary-date" style="font-size: 10px; color: #475569; background: #1e2a42; padding: 3px 9px; border-radius: 6px; flex-shrink: 0; margin-top: 2px;">--</span>
+      </div>
+      <div id="ai-summary" style="font-size: 13px; color: #94a3b8; line-height: 1.75; min-height: 72px;">
+        <span style="color: #334155; font-style: italic;">Sin resumen disponible. Se genera automáticamente a las 11pm.</span>
+      </div>
+    </div>
+
+    <!-- Alerts -->
+    <div class="card" style="padding: 18px 20px;">
+      <div style="font-size: 13px; font-weight: 600; color: #f1f5f9; margin-bottom: 14px;">Alertas Activas</div>
+      <div id="alerts-wrap">
+        <div style="color: #334155; font-size: 13px; font-style: italic;">Verificando alertas...</div>
+      </div>
+    </div>
+
+  </div>
+
+</main>
+
+<!-- OFFLINE BADGE -->
+<div id="offline-banner" style="
+  display: none; position: fixed; bottom: 16px; right: 16px;
+  background: #1e293b; border: 1px solid #334155;
+  color: #64748b; font-size: 11px; padding: 7px 13px;
+  border-radius: 8px; z-index: 200; letter-spacing: 0.3px;
+">
+  Modo offline — datos de demo
+</div>
+
+<!-- ═══════════════════════════ SCRIPT ══════════════════════════════════════ -->
+<script>
+'use strict';
+
+const DASHBOARD_TOKEN = window.DASHBOARD_TOKEN || 'CAMBIAR_ANTES_DE_DEPLOY';
+const WEBHOOK = `https://realtygo-n8n.jk7rr3.easypanel.host/webhook/chm-dashboard-data?token=${DASHBOARD_TOKEN}`;
+const REFRESH = 30; // seconds
+let countdown = REFRESH;
+let countdownId = null;
+
+// ── MOCK DATA ────────────────────────────────────────────────────────────────
+function mockData() {
+  return {
+    meta_quality: 'GREEN',
+    last_updated: new Date().toISOString(),
+    kpis: {
+      conversaciones_activas: 7,
+      leads_completados_hoy: 3,
+      leads_vip_hoy: 1,
+      costo_api_hoy_usd: 0.42
+    },
+    conversaciones_activas: [
+      { sender_phone: '18095534521', nombre: 'Carlos Martínez',  paso_actual: 8,  tiempo_en_paso_seg: 720,  lead_score: 85, ultima_actividad_at: new Date(Date.now() - 180000).toISOString() },
+      { sender_phone: '18498821234', nombre: 'Ana García',       paso_actual: 5,  tiempo_en_paso_seg: 240,  lead_score: 62, ultima_actividad_at: new Date(Date.now() - 420000).toISOString() },
+      { sender_phone: '18293349876', nombre: 'Pedro Rodríguez',  paso_actual: 12, tiempo_en_paso_seg: 120,  lead_score: 91, ultima_actividad_at: new Date(Date.now() -  60000).toISOString() },
+      { sender_phone: '18095551122', nombre: 'María López',      paso_actual: 3,  tiempo_en_paso_seg: 1080, lead_score: 41, ultima_actividad_at: new Date(Date.now() - 1200000).toISOString() },
+      { sender_phone: '18498664433', nombre: 'Juan Pérez',       paso_actual: 7,  tiempo_en_paso_seg: 360,  lead_score: 73, ultima_actividad_at: new Date(Date.now() - 300000).toISOString() },
+      { sender_phone: '18093317890', nombre: 'Rosa Jiménez',     paso_actual: 9,  tiempo_en_paso_seg: 540,  lead_score: 58, ultima_actividad_at: new Date(Date.now() - 660000).toISOString() },
+      { sender_phone: '18499984455', nombre: 'Luis Santos',      paso_actual: 4,  tiempo_en_paso_seg: 1500, lead_score: 35, ultima_actividad_at: new Date(Date.now() - 1620000).toISOString() }
+    ],
+    top_vehiculos: [
+      { marca: 'Toyota',  modelo: 'RAV4',     anio: 2022, consultas: 23, tasa_conversion: 34.8 },
+      { marca: 'Toyota',  modelo: 'Corolla',  anio: 2023, consultas: 19, tasa_conversion: 26.3 },
+      { marca: 'Kia',     modelo: 'Sportage', anio: 2022, consultas: 17, tasa_conversion: 29.4 },
+      { marca: 'Honda',   modelo: 'CR-V',     anio: 2023, consultas: 14, tasa_conversion: 21.4 },
+      { marca: 'Hyundai', modelo: 'Tucson',   anio: 2022, consultas: 12, tasa_conversion: 25.0 },
+      { marca: 'Ford',    modelo: 'Ranger',   anio: 2023, consultas: 11, tasa_conversion: 36.4 },
+      { marca: 'Nissan',  modelo: 'Sentra',   anio: 2022, consultas: 9,  tasa_conversion: 22.2 },
+      { marca: 'Toyota',  modelo: 'Hilux',    anio: 2021, consultas: 8,  tasa_conversion: 37.5 },
+      { marca: 'Kia',     modelo: 'Seltos',   anio: 2023, consultas: 7,  tasa_conversion: 28.6 },
+      { marca: 'Hyundai', modelo: 'Santa Fe', anio: 2022, consultas: 6,  tasa_conversion: 16.7 }
+    ],
+    resumen_ia: {
+      texto: 'Jornada activa con 14 conversaciones totales, 3 leads completados y 1 lead VIP (Pedro Rodríguez, score 91, interesado en Toyota RAV4 2022 financiado). El RAV4 sigue siendo el vehículo más consultado por tercer día consecutivo. Tiempo promedio de conversión: 18 minutos. Se recomiendan seguimientos hoy antes de las 6pm.',
+      generado_at: (() => { const d = new Date(); d.setHours(23, 0, 0, 0); d.setDate(d.getDate() - 1); return d.toISOString(); })()
+    },
+    alertas: []
+  };
+}
+
+// ── UTILS ────────────────────────────────────────────────────────────────────
+function maskPhone(raw) {
+  const d = String(raw || '').replace(/\D/g, '');
+  if (d.length >= 10) {
+    const area = d.length === 11 ? d.slice(1, 4) : d.slice(0, 3);
+    return `${area}-***-${d.slice(-4)}`;
+  }
+  return String(raw).slice(0, 3) + '-***-' + String(raw).slice(-4);
+}
+
+function fmtDuration(secs) {
+  if (!secs && secs !== 0) return '--';
+  if (secs < 60) return `${secs}s`;
+  if (secs < 3600) return `${Math.floor(secs / 60)}m`;
+  return `${Math.floor(secs / 3600)}h ${Math.floor((secs % 3600) / 60)}m`;
+}
+
+function fmtAgo(isoOrSecs) {
+  if (!isoOrSecs) return '--';
+  let diff;
+  if (typeof isoOrSecs === 'string') {
+    diff = Math.floor((Date.now() - new Date(isoOrSecs).getTime()) / 1000);
+  } else {
+    diff = Number(isoOrSecs);
+  }
+  if (diff < 60) return `${diff}s`;
+  if (diff < 3600) return `${Math.floor(diff / 60)}m`;
+  return `${Math.floor(diff / 3600)}h`;
+}
+
+function scoreColor(s) {
+  if (s >= 80) return '#4ade80';
+  if (s >= 60) return '#2563FF';
+  if (s >= 40) return '#fbbf24';
+  return '#f87171';
+}
+
+function fmtUSD(v) {
+  return typeof v === 'number' ? '$' + v.toFixed(2) : '--';
+}
+
+// ── FETCH ────────────────────────────────────────────────────────────────────
+async function fetchData() {
+  const ctrl = new AbortController();
+  const tid  = setTimeout(() => ctrl.abort(), 8000);
+  try {
+    const res = await fetch(WEBHOOK, { signal: ctrl.signal });
+    clearTimeout(tid);
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    return { data: await res.json(), offline: false };
+  } catch (e) {
+    clearTimeout(tid);
+    return { data: mockData(), offline: true, reason: e.name === 'AbortError' ? 'timeout' : e.message };
+  }
+}
+
+// ── RENDER ───────────────────────────────────────────────────────────────────
+function renderHeader({ meta_quality, last_updated, offline }) {
+  const q = (meta_quality || 'UNKNOWN').toUpperCase();
+  const badge = document.getElementById('meta-badge');
+  badge.className = `qbadge qbadge-${['GREEN','YELLOW','RED'].includes(q) ? q : 'UNKNOWN'}`;
+  document.getElementById('meta-text').textContent = `Meta ${q}`;
+
+  const ts = last_updated ? new Date(last_updated) : new Date();
+  document.getElementById('ts-updated').textContent =
+    ts.toLocaleTimeString('es-DO', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+
+  document.getElementById('status-dot').style.background = offline ? '#f87171' : '#4ade80';
+  document.getElementById('offline-banner').style.display = offline ? 'block' : 'none';
+}
+
+function renderKPIs(kpis) {
+  if (!kpis) return;
+  document.getElementById('k-activas').textContent    = kpis.conversaciones_activas ?? '--';
+  document.getElementById('k-completados').textContent= kpis.leads_completados_hoy  ?? '--';
+  document.getElementById('k-vip').textContent        = kpis.leads_vip_hoy          ?? '--';
+  document.getElementById('k-costo').textContent      = fmtUSD(kpis.costo_api_hoy_usd);
+}
+
+function renderConversations(list) {
+  const tbody = document.getElementById('conv-body');
+  const badge = document.getElementById('conv-badge');
+
+  if (!list || list.length === 0) {
+    tbody.innerHTML = '<tr><td colspan="6" style="text-align:center;color:#334155;padding:28px;font-style:italic;">Sin conversaciones activas</td></tr>';
+    badge.textContent = '0';
+    badge.className = 'qbadge qbadge-UNKNOWN';
+    return;
+  }
+
+  badge.textContent = list.length;
+  badge.className = 'qbadge qbadge-GREEN';
+
+  tbody.innerHTML = list.map(c => {
+    const sc = Number(c.lead_score) || 0;
+    const col = scoreColor(sc);
+    const pct = Math.min(100, sc);
+    const timeInStep = c.tiempo_en_paso_seg != null
+      ? fmtDuration(c.tiempo_en_paso_seg)
+      : (c.tiempo_en_paso || '--');
+    const ago = c.ultima_actividad_at
+      ? fmtAgo(c.ultima_actividad_at)
+      : (c.ultima_actividad || '--');
+    return `<tr>
+      <td style="font-family:monospace;font-size:12px;color:#94a3b8;">${maskPhone(c.sender_phone)}</td>
+      <td style="font-weight:500;color:#e2e8f0;">${c.nombre || 'N/A'}</td>
+      <td class="hide-sm" style="color:#64748b;text-align:center;">P${c.paso_actual ?? '--'}</td>
+      <td class="hide-sm" style="color:#64748b;">${timeInStep}</td>
+      <td>
+        <div style="display:flex;align-items:center;gap:8px;">
+          <span style="font-weight:700;color:${col};font-size:13px;min-width:26px;">${sc}</span>
+          <div class="score-bar"><div class="score-fill" style="width:${pct}%;background:${col};"></div></div>
+        </div>
+      </td>
+      <td style="color:#475569;font-size:12px;">${ago}</td>
+    </tr>`;
+  }).join('');
+}
+
+function renderVehicles(list) {
+  const tbody = document.getElementById('veh-body');
+  if (!list || list.length === 0) {
+    tbody.innerHTML = '<tr><td colspan="3" style="text-align:center;color:#334155;padding:28px;font-style:italic;">Sin datos disponibles</td></tr>';
+    return;
+  }
+  const maxC = list[0].consultas || 1;
+  tbody.innerHTML = list.slice(0, 10).map(v => {
+    const bar = Math.round((v.consultas / maxC) * 100);
+    const conv = v.tasa_conversion != null ? Number(v.tasa_conversion).toFixed(1) + '%' : '--';
+    const convColor = parseFloat(conv) >= 30 ? '#4ade80' : '#64748b';
+    return `<tr>
+      <td>
+        <div style="font-weight:500;color:#e2e8f0;font-size:13px;margin-bottom:4px;">${v.marca} ${v.modelo}</div>
+        <div style="display:flex;align-items:center;gap:7px;">
+          <span style="font-size:10px;color:#334155;">${v.anio || ''}</span>
+          <div style="flex:1;height:3px;background:#1e2a42;border-radius:2px;min-width:32px;">
+            <div style="height:100%;width:${bar}%;background:#2563FF;border-radius:2px;"></div>
+          </div>
+        </div>
+      </td>
+      <td style="text-align:center;font-weight:600;color:#f1f5f9;">${v.consultas}</td>
+      <td class="hide-sm" style="text-align:center;color:${convColor};font-weight:500;">${conv}</td>
+    </tr>`;
+  }).join('');
+}
+
+function renderSummary(resumen) {
+  const el = document.getElementById('ai-summary');
+  const dt = document.getElementById('summary-date');
+  if (!resumen || !resumen.texto) {
+    el.innerHTML = '<span style="color:#334155;font-style:italic;">Sin resumen disponible. Se genera automáticamente a las 11pm.</span>';
+    dt.textContent = '--';
+    return;
+  }
+  el.textContent = resumen.texto;
+  dt.textContent = resumen.generado_at
+    ? new Date(resumen.generado_at).toLocaleDateString('es-DO', { day: '2-digit', month: 'short' })
+    : '--';
+}
+
+function renderAlerts(alertas) {
+  const wrap = document.getElementById('alerts-wrap');
+  if (!alertas || alertas.length === 0) {
+    wrap.innerHTML = `
+      <div style="display:flex;align-items:center;gap:10px;padding:11px 14px;background:#052e16;border:1px solid #14532d;border-radius:8px;">
+        <div style="width:7px;height:7px;border-radius:50%;background:#4ade80;flex-shrink:0;"></div>
+        <span style="font-size:13px;color:#4ade80;font-weight:500;">Sin alertas activas</span>
+      </div>`;
+    return;
+  }
+  const style = {
+    error:   { bg: '#3b0808', border: '#7f1d1d', color: '#f87171' },
+    warning: { bg: '#3b1c08', border: '#78350f', color: '#fbbf24' },
+    info:    { bg: '#0c1a3b', border: '#1e3a5f', color: '#60a5fa' }
+  };
+  wrap.innerHTML = alertas.map(a => {
+    const s = style[a.tipo] || style.info;
+    return `<div style="display:flex;gap:10px;padding:10px 13px;background:${s.bg};border:1px solid ${s.border};border-radius:8px;margin-bottom:8px;">
+      <div style="width:6px;height:6px;border-radius:50%;background:${s.color};margin-top:5px;flex-shrink:0;"></div>
+      <div>
+        <div style="font-size:12px;font-weight:600;color:${s.color};">${a.titulo || 'Alerta'}</div>
+        <div style="font-size:12px;color:#94a3b8;margin-top:2px;">${a.mensaje || ''}</div>
+      </div>
+    </div>`;
+  }).join('');
+}
+
+// ── COUNTDOWN ────────────────────────────────────────────────────────────────
+function startCountdown() {
+  countdown = REFRESH;
+  if (countdownId) clearInterval(countdownId);
+  const el = document.getElementById('ts-next');
+  countdownId = setInterval(() => {
+    countdown--;
+    if (countdown <= 0) {
+      el.textContent = 'actualizando...';
+      clearInterval(countdownId);
+    } else {
+      el.textContent = `próx. en ${countdown}s`;
+    }
+  }, 1000);
+}
+
+// ── MAIN ─────────────────────────────────────────────────────────────────────
+async function refresh() {
+  document.getElementById('spin').style.display = 'block';
+  document.getElementById('status-dot').style.display = 'none';
+
+  const { data, offline, reason } = await fetchData();
+  if (offline) console.warn('[CHM] Modo offline:', reason);
+
+  document.getElementById('spin').style.display = 'none';
+  document.getElementById('status-dot').style.display = 'block';
+
+  renderHeader({ ...data, offline });
+  renderKPIs(data.kpis);
+  renderConversations(data.conversaciones_activas);
+  renderVehicles(data.top_vehiculos);
+  renderSummary(data.resumen_ia);
+  renderAlerts(data.alertas);
+
+  startCountdown();
+}
+
+// Kick off
+refresh();
+setInterval(refresh, REFRESH * 1000);
+</script>
+</body>
+</html>

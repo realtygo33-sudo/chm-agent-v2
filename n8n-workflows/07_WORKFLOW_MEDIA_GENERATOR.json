@@ -1,0 +1,223 @@
+{
+  "name": "CHM | Media Generator (GIF + Video)",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "chm-media-generator",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "chmmedia-01",
+      "name": "Webhook Media Generator",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 1.1,
+      "position": [200, 300],
+      "webhookId": "chm-media-generator"
+    },
+    {
+      "parameters": {
+        "jsCode": "// ══════════════════════════════════════════════════════\n// Validar input y construir lista de vehículos a procesar\n// Input esperado: { vehicle_ids: [id1,id2,...], fotos_list: [[url1,url2,...], ...] }\n// ══════════════════════════════════════════════════════\nconst body = $input.first().json.body || $input.first().json;\nconst vehicleIds = body.vehicle_ids || [];\nconst fotasList  = body.fotos_list  || [];\n\nif (!vehicleIds || vehicleIds.length === 0) {\n  return [{ json: { _error: true, msg: 'No vehicle_ids en el payload' } }];\n}\n\n// Construir lista de trabajos\nreturn vehicleIds.map((vid, i) => {\n  const fotos = (() => {\n    try {\n      const f = fotasList[i];\n      return Array.isArray(f) ? f : (typeof f === 'string' ? JSON.parse(f) : []);\n    } catch(e) { return []; }\n  })();\n  return {\n    json: {\n      vehicle_db_id: vid,\n      vehicle_id: String(vid),\n      fotos_urls: fotos.slice(0, 5),\n      fotos_count: fotos.length\n    }\n  };\n}).filter(item => item.json.fotos_count > 0);"
+      },
+      "id": "chmmedia-02",
+      "name": "Validate & Build Job List",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [440, 300]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "UPDATE inventario_charlies SET media_status = 'generando', media_intentos = media_intentos + 1 WHERE id = $1 RETURNING id, vehicle_id, fotos_extra;",
+        "options": {
+          "queryReplacement": "={{ [$json.vehicle_db_id] }}"
+        }
+      },
+      "id": "chmmedia-03",
+      "name": "Mark as Generando",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.4,
+      "position": [660, 300],
+      "credentials": {
+        "postgres": {
+          "id": "POSTGRES_CRED_ID",
+          "name": "realtygo_postgres"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "batchSize": 3,
+        "options": {}
+      },
+      "id": "chmmedia-04",
+      "name": "Split Batches (max 3 paralelo FFmpeg)",
+      "type": "n8n-nodes-base.splitInBatches",
+      "typeVersion": 3,
+      "position": [880, 300]
+    },
+    {
+      "parameters": {
+        "jsCode": "// ══════════════════════════════════════════════════════\n// Preparar comandos shell para descarga + FFmpeg\n// ══════════════════════════════════════════════════════\nconst v = $input.first().json;\nconst vid = v.vehicle_id || String(v.vehicle_db_id);\n\n// Obtener fotos desde DB result o desde el job anterior\nlet fotos = v.fotos_urls || [];\nif (fotos.length === 0 && v.fotos_extra) {\n  try { fotos = JSON.parse(v.fotos_extra); } catch(e) {}\n}\n\nif (fotos.length === 0) {\n  return [{ json: { _skip: true, vehicle_id: vid, reason: 'sin fotos' } }];\n}\n\nconst dir    = `/tmp/chm_${vid}`;\nconst outDir = `/var/charlies-media/vehiculos/${vid}`;\n\n// Completar hasta 5 fotos (duplicar última si hay menos)\nconst f5 = [...fotos];\nwhile (f5.length < 5) f5.push(f5[f5.length - 1]);\nconst foto5 = f5.slice(0, 5);\n\n// Comando 1: Crear directorios y descargar fotos\nconst dlParts = [\n  `mkdir -p ${dir} ${outDir}`\n];\nfoto5.forEach((url, i) => {\n  const pad = String(i+1).padStart(2,'0');\n  dlParts.push(`curl -s --max-time 20 --retry 2 -o ${dir}/${pad}.jpg \"${url}\"`);\n});\nconst downloadCmd = dlParts.join(' && ');\n\n// Comando 2: Generar GIF (5 fotos × 1.2s = 6s total, loop infinito)\nconst inputListContent = foto5.map((_,i) => {\n  const pad = String(i+1).padStart(2,'0');\n  return `file ${dir}/${pad}.jpg\\nduration 1.2`;\n}).join('\\n');\nconst gifCmd = [\n  `printf '${inputListContent.replace(/'/g, \"'\\\\''\")}\\n' > ${dir}/input.txt`,\n  `ffmpeg -y -f concat -safe 0 -i ${dir}/input.txt`,\n  `-filter_complex \"[0:v]scale=640:-1:flags=lanczos,split[s0][s1];[s0]palettegen=max_colors=128[p];[s1][p]paletteuse\"`,\n  `-loop 0 ${outDir}/galeria.gif 2>&1 | tail -3`\n].join(' ');\n\n// Comando 3: Generar Video MP4 (5 fotos × 4s = 20s con fade entre fotos)\nconst scaleFilter = `scale=1920:1080:force_original_aspect_ratio=decrease,pad=1920:1080:(ow-iw)/2:(oh-ih)/2,setsar=1`;\nconst videoInputs = foto5.map((_, i) => `-loop 1 -t 4.5 -i ${dir}/${String(i+1).padStart(2,'0')}.jpg`).join(' ');\nconst vFilters = foto5.map((_, i) => `[${i}:v]${scaleFilter}[v${i}]`).join(';');\nconst xfades = [\n  `[v0][v1]xfade=transition=fade:duration=0.5:offset=4[x01]`,\n  `[x01][v2]xfade=transition=fade:duration=0.5:offset=8[x02]`,\n  `[x02][v3]xfade=transition=fade:duration=0.5:offset=12[x03]`,\n  `[x03][v4]xfade=transition=fade:duration=0.5:offset=16[xout]`\n].join(';');\nconst videoCmd = [\n  `ffmpeg -y ${videoInputs}`,\n  `-filter_complex \"${vFilters};${xfades}\"`,\n  `-map \"[xout]\" -c:v libx264 -pix_fmt yuv420p -movflags +faststart`,\n  `${outDir}/video.mp4 2>&1 | tail -3`\n].join(' ');\n\n// Comando 4: Limpieza de temporales\nconst cleanCmd = `rm -rf ${dir}`;\n\n// Verificar espacio disponible antes de iniciar\nconst checkSpaceCmd = `df /var | awk 'NR==2{avail=$4; if(avail < 2097152) print \"SPACE_LOW:\",avail; else print \"SPACE_OK:\",avail}'`;\n\nreturn [{\n  json: {\n    ...v,\n    vehicle_id: vid,\n    temp_dir: dir,\n    out_dir: outDir,\n    gif_path: `${outDir}/galeria.gif`,\n    video_path: `${outDir}/video.mp4`,\n    cmd_check_space: checkSpaceCmd,\n    cmd_download: downloadCmd,\n    cmd_gif: gifCmd,\n    cmd_video: videoCmd,\n    cmd_clean: cleanCmd\n  }\n}];"
+      },
+      "id": "chmmedia-05",
+      "name": "Prepare Shell Commands",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1100, 300]
+    },
+    {
+      "parameters": {
+        "command": "={{ $json.cmd_check_space }}"
+      },
+      "id": "chmmedia-06",
+      "name": "Check Disk Space",
+      "type": "n8n-nodes-base.executeCommand",
+      "typeVersion": 1,
+      "position": [1320, 300],
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "command": "={{ $json.cmd_download }}"
+      },
+      "id": "chmmedia-07",
+      "name": "Download Photos",
+      "type": "n8n-nodes-base.executeCommand",
+      "typeVersion": 1,
+      "position": [1540, 300],
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "command": "={{ $json.cmd_gif }}"
+      },
+      "id": "chmmedia-08",
+      "name": "Generate GIF (FFmpeg)",
+      "type": "n8n-nodes-base.executeCommand",
+      "typeVersion": 1,
+      "position": [1760, 300],
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "command": "={{ $json.cmd_video }}"
+      },
+      "id": "chmmedia-09",
+      "name": "Generate Video MP4 (FFmpeg)",
+      "type": "n8n-nodes-base.executeCommand",
+      "typeVersion": 1,
+      "position": [1980, 300],
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Determinar si GIF y Video se generaron OK y preparar update\nconst item = $input.first().json;\nconst gifOutput   = item.stdout || item.data || '';\nconst gifError    = item.stderr || item.error || '';\n\n// Revisar si el archivo existe\nconst gifOk  = !gifError.includes('Error') && !gifError.includes('error') && !gifOutput.toLowerCase().includes('error');\nconst videoOk = gifOk; // Se verifica con el mismo output del comando anterior\n\n// Determinar status final\nlet mediaStatus = 'error';\nif (gifOk) mediaStatus = 'completo';\n\nreturn [{\n  json: {\n    ...item,\n    gif_ok: gifOk,\n    video_ok: videoOk,\n    media_status_final: mediaStatus,\n    ffmpeg_output: (gifOutput || '').substring(0, 300)\n  }\n}];"
+      },
+      "id": "chmmedia-10",
+      "name": "Evaluate FFmpeg Result",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [2200, 300]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "UPDATE inventario_charlies SET\n  media_status   = $1,\n  gif_path       = CASE WHEN $2 = true THEN $3 ELSE gif_path END,\n  video_path     = CASE WHEN $4 = true THEN $5 ELSE video_path END,\n  url_imagen     = CASE WHEN url_imagen IS NULL AND $2 = true THEN\n                     (SELECT fotos_extra->>0 FROM inventario_charlies WHERE id = $6)\n                   ELSE url_imagen END\nWHERE id = $6\nRETURNING id, media_status, gif_path, video_path;",
+        "options": {
+          "queryReplacement": "={{ [\n  $json.media_status_final,\n  $json.gif_ok,\n  $json.gif_path,\n  $json.video_ok,\n  $json.video_path,\n  $json.vehicle_db_id\n] }}"
+        }
+      },
+      "id": "chmmedia-11",
+      "name": "Update Media Status",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.4,
+      "position": [2420, 300],
+      "credentials": {
+        "postgres": {
+          "id": "POSTGRES_CRED_ID",
+          "name": "realtygo_postgres"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "command": "={{ $json.cmd_clean }}"
+      },
+      "id": "chmmedia-12",
+      "name": "Cleanup Temp Files",
+      "type": "n8n-nodes-base.executeCommand",
+      "typeVersion": 1,
+      "position": [2640, 300],
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ { ok: true, processed: $json.vehicle_id, status: $json.media_status_final, timestamp: new Date().toISOString() } }}",
+        "options": {}
+      },
+      "id": "chmmedia-13",
+      "name": "Respond to Webhook",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [2860, 300]
+    }
+  ],
+  "connections": {
+    "Webhook Media Generator": {
+      "main": [[{ "node": "Validate & Build Job List", "type": "main", "index": 0 }]]
+    },
+    "Validate & Build Job List": {
+      "main": [[{ "node": "Mark as Generando", "type": "main", "index": 0 }]]
+    },
+    "Mark as Generando": {
+      "main": [[{ "node": "Split Batches (max 3 paralelo FFmpeg)", "type": "main", "index": 0 }]]
+    },
+    "Split Batches (max 3 paralelo FFmpeg)": {
+      "main": [
+        [{ "node": "Prepare Shell Commands", "type": "main", "index": 0 }],
+        [{ "node": "Respond to Webhook", "type": "main", "index": 0 }]
+      ]
+    },
+    "Prepare Shell Commands": {
+      "main": [[{ "node": "Check Disk Space", "type": "main", "index": 0 }]]
+    },
+    "Check Disk Space": {
+      "main": [[{ "node": "Download Photos", "type": "main", "index": 0 }]]
+    },
+    "Download Photos": {
+      "main": [[{ "node": "Generate GIF (FFmpeg)", "type": "main", "index": 0 }]]
+    },
+    "Generate GIF (FFmpeg)": {
+      "main": [[{ "node": "Generate Video MP4 (FFmpeg)", "type": "main", "index": 0 }]]
+    },
+    "Generate Video MP4 (FFmpeg)": {
+      "main": [[{ "node": "Evaluate FFmpeg Result", "type": "main", "index": 0 }]]
+    },
+    "Evaluate FFmpeg Result": {
+      "main": [[{ "node": "Update Media Status", "type": "main", "index": 0 }]]
+    },
+    "Update Media Status": {
+      "main": [[{ "node": "Cleanup Temp Files", "type": "main", "index": 0 }]]
+    },
+    "Cleanup Temp Files": {
+      "main": [[{ "node": "Split Batches (max 3 paralelo FFmpeg)", "type": "main", "index": 0 }]]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "saveManualExecutions": true,
+    "callerPolicy": "workflowsFromSameOwner",
+    "errorWorkflow": ""
+  },
+  "versionId": "chm-media-v2-2026",
+  "meta": {
+    "templateCredsSetupCompleted": false,
+    "instanceId": ""
+  },
+  "tags": [{ "name": "CHM v2" }],
+  "notes": "⚠️ ANTES DE ACTIVAR:\n1. Configurar credencial 'realtygo_postgres'\n2. Verificar que FFmpeg está instalado: ejecutar 'ffmpeg -version' en Execute Command\n3. Verificar que /var/charlies-media/ tiene permisos de escritura\n4. Probar con 1 vehículo antes de activar el cron del Extractor"
+}

@@ -1,0 +1,135 @@
+{
+  "name": "CHM — Cron Resumen IA Diario (v2.2)",
+  "nodes": [
+    {
+      "id": "00000000-0000-4001-8000-000000000001",
+      "name": "Cron: 11pm AST Daily",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.1,
+      "position": [200, 300],
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "0 3 * * *"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "00000000-0000-4001-8000-000000000002",
+      "name": "PG: Query Day Stats",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.4,
+      "position": [420, 300],
+      "credentials": {
+        "postgres": {
+          "id": "mmfh11Zh1Hs0M63N",
+          "name": "realtygo_postgres"
+        }
+      },
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "WITH stats AS (\n    SELECT\n        COUNT(DISTINCT sender_phone)::INTEGER                                                     AS total_conversaciones,\n        COUNT(DISTINCT sender_phone) FILTER (WHERE completado = TRUE)::INTEGER                    AS completados,\n        COUNT(DISTINCT sender_phone) FILTER (WHERE nivel_lead IN ('HOT_LEAD','CALIENTE'))::INTEGER AS vip,\n        COUNT(DISTINCT sender_phone) FILTER (WHERE handoff_activo = TRUE)::INTEGER                AS handoffs,\n        COALESCE(ROUND(AVG(lead_score)::NUMERIC, 1), 0)                                          AS score_promedio,\n        COUNT(DISTINCT sender_phone) FILTER (WHERE metodo_pago = 'CONTADO')::INTEGER              AS metodo_contado,\n        COUNT(DISTINCT sender_phone) FILTER (WHERE metodo_pago = 'FINANCIAMIENTO')::INTEGER       AS metodo_financiamiento,\n        COUNT(DISTINCT sender_phone) FILTER (WHERE trade_in = 'SI')::INTEGER                     AS con_tradein\n    FROM chm_leads_estado\n    WHERE DATE(created_at AT TIME ZONE 'America/Santo_Domingo') = DATE(NOW() AT TIME ZONE 'America/Santo_Domingo')\n      AND es_prueba = FALSE\n),\nmensajes AS (\n    SELECT COUNT(*)::INTEGER AS total_mensajes\n    FROM chm_conversaciones_log\n    WHERE DATE(created_at AT TIME ZONE 'America/Santo_Domingo') = DATE(NOW() AT TIME ZONE 'America/Santo_Domingo')\n),\ntop_veh AS (\n    SELECT COALESCE(json_agg(r ORDER BY r.consultas DESC), '[]'::json) AS lista\n    FROM (\n        SELECT COALESCE(vehiculo_interes, '(sin especificar)') AS vehiculo,\n               COUNT(*)::INTEGER AS consultas\n        FROM chm_leads_estado\n        WHERE DATE(created_at AT TIME ZONE 'America/Santo_Domingo') = DATE(NOW() AT TIME ZONE 'America/Santo_Domingo')\n          AND vehiculo_interes IS NOT NULL\n          AND es_prueba = FALSE\n        GROUP BY vehiculo_interes\n        ORDER BY consultas DESC\n        LIMIT 5\n    ) r\n)\nSELECT s.*, m.total_mensajes, tv.lista AS top_vehiculos_json\nFROM stats s, mensajes m, top_veh tv",
+        "options": {}
+      }
+    },
+    {
+      "id": "00000000-0000-4001-8000-000000000003",
+      "name": "PG: Ensure Resumen Table",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.4,
+      "position": [640, 300],
+      "credentials": {
+        "postgres": {
+          "id": "mmfh11Zh1Hs0M63N",
+          "name": "realtygo_postgres"
+        }
+      },
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "CREATE TABLE IF NOT EXISTS chm_resumen_diario (\n    id            BIGSERIAL PRIMARY KEY,\n    fecha         DATE         NOT NULL,\n    resumen_texto TEXT         NOT NULL,\n    metricas_json JSONB,\n    modelo_ia     VARCHAR(50)  DEFAULT 'claude-haiku-4-5-20251001',\n    tokens_usados INTEGER,\n    generado_at   TIMESTAMPTZ  DEFAULT NOW(),\n    CONSTRAINT chm_resumen_diario_fecha_uq UNIQUE (fecha)\n);\nCREATE INDEX IF NOT EXISTS idx_resumen_diario_fecha ON chm_resumen_diario(fecha DESC);",
+        "options": {}
+      }
+    },
+    {
+      "id": "00000000-0000-4001-8000-000000000004",
+      "name": "Code: Build Haiku Prompt",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [860, 300],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const data = $('PG: Query Day Stats').first().json;\n\n// Parse top_vehiculos_json — Postgres may return as string or object\nlet topVeh = [];\ntry {\n  const tv = data.top_vehiculos_json;\n  const parsed = typeof tv === 'string' ? JSON.parse(tv) : tv;\n  topVeh = Array.isArray(parsed) ? parsed : [];\n} catch(e) { topVeh = []; }\n\n// Date in AST for the prompt\nconst today = new Date().toLocaleDateString('es-DO', {\n  timeZone: 'America/Santo_Domingo',\n  weekday: 'long', year: 'numeric', month: 'long', day: 'numeric'\n});\n\nconst convRate = (data.total_conversaciones || 0) > 0\n  ? (((data.completados || 0) / data.total_conversaciones) * 100).toFixed(1)\n  : '0.0';\n\nconst topVehText = topVeh.length > 0\n  ? topVeh.map((v, i) => `  ${i + 1}. ${v.vehiculo} (${v.consultas} consulta${v.consultas !== 1 ? 's' : ''})`).join('\\n')\n  : '  (sin consultas de vehículos específicos hoy)';\n\nconst prompt = `Eres el analista de ventas interno de Charlie's Motors, concesionaria de vehículos en Santiago, República Dominicana. Genera un resumen ejecutivo del día ${today} basado en los datos del Agente IA de WhatsApp Carlos v2.2.\n\nMÉTRICAS DEL DÍA:\n- Conversaciones iniciadas: ${data.total_conversaciones || 0}\n- Leads completados: ${data.completados || 0} (tasa de conversión: ${convRate}%)\n- Leads VIP (HOT_LEAD + CALIENTE): ${data.vip || 0}\n- Handoffs al asesor humano: ${data.handoffs || 0}\n- Score promedio de leads: ${data.score_promedio || 0}/100\n- Método de pago preferido: ${data.metodo_contado || 0} contado / ${data.metodo_financiamiento || 0} financiamiento\n- Clientes con trade-in: ${data.con_tradein || 0}\n- Total mensajes intercambiados: ${data.total_mensajes || 0}\n\nTOP VEHÍCULOS CONSULTADOS HOY:\n${topVehText}\n\nINSTRUCCIONES PARA EL RESUMEN:\n- Escribe entre 3 y 5 párrafos en español (tono profesional, directo).\n- Párrafo 1: resumen ejecutivo del día — volumen, tasa de conversión, calidad general.\n- Párrafo 2: análisis de leads VIP y handoffs — qué tan calificados son y qué acciones se recomiendan.\n- Párrafo 3: análisis de tendencias de vehículos y métodos de pago.\n- Párrafo 4 (si aplica): recomendaciones concretas para mañana.\n- Sin markdown, sin listas con viñetas, solo párrafos fluidos.\n- Máximo 380 palabras.`;\n\nconst metricas = {\n  total_conversaciones: data.total_conversaciones || 0,\n  completados: data.completados || 0,\n  vip: data.vip || 0,\n  handoffs: data.handoffs || 0,\n  score_promedio: data.score_promedio || 0,\n  metodo_contado: data.metodo_contado || 0,\n  metodo_financiamiento: data.metodo_financiamiento || 0,\n  con_tradein: data.con_tradein || 0,\n  total_mensajes: data.total_mensajes || 0,\n  tasa_conversion: parseFloat(convRate),\n  top_vehiculos: topVeh\n};\n\nreturn [{ json: { prompt, metricas } }];"
+      }
+    },
+    {
+      "id": "00000000-0000-4001-8000-000000000005",
+      "name": "Code: Call Haiku & Parse",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1080, 300],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "// ⚠️ Reemplazar ANTHROPIC_API_KEY_AQUI con la API key real de Anthropic\nconst ANTHROPIC_API_KEY = 'ANTHROPIC_API_KEY_AQUI';\n\nconst item = $input.first().json;\nconst sleep = ms => new Promise(r => setTimeout(r, ms));\nconst delays = [0, 5000, 15000];\n\nfor (let attempt = 0; attempt < 3; attempt++) {\n  if (attempt > 0) await sleep(delays[attempt]);\n  try {\n    const resp = await $helpers.httpRequest({\n      method: 'POST',\n      url: 'https://api.anthropic.com/v1/messages',\n      headers: {\n        'x-api-key':          ANTHROPIC_API_KEY,\n        'anthropic-version':  '2023-06-01',\n        'content-type':       'application/json'\n      },\n      body: JSON.stringify({\n        model:      'claude-haiku-4-5-20251001',\n        max_tokens: 600,\n        messages:   [{ role: 'user', content: item.prompt }]\n      })\n    });\n\n    const data = typeof resp === 'string' ? JSON.parse(resp) : resp;\n\n    if (data.content && Array.isArray(data.content) && data.content[0]?.text) {\n      return [{ json: {\n        resumen_texto: data.content[0].text.trim(),\n        metricas_json: JSON.stringify(item.metricas),\n        tokens_usados: data.usage?.output_tokens ?? null,\n        success: true\n      }}];\n    }\n    throw new Error(data.error?.message || 'Respuesta inesperada de la API');\n\n  } catch(e) {\n    if (attempt === 2) {\n      return [{ json: {\n        resumen_texto: `[Resumen no disponible — error Claude Haiku tras 3 intentos: ${e.message}]`,\n        metricas_json: JSON.stringify(item.metricas),\n        tokens_usados: 0,\n        success: false\n      }}];\n    }\n  }\n}"
+      }
+    },
+    {
+      "id": "00000000-0000-4001-8000-000000000006",
+      "name": "PG: Upsert Resumen Diario",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.4,
+      "position": [1300, 300],
+      "credentials": {
+        "postgres": {
+          "id": "mmfh11Zh1Hs0M63N",
+          "name": "realtygo_postgres"
+        }
+      },
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "INSERT INTO chm_resumen_diario (fecha, resumen_texto, metricas_json, modelo_ia, tokens_usados)\nVALUES (\n    DATE(NOW() AT TIME ZONE 'America/Santo_Domingo'),\n    $1,\n    $2::jsonb,\n    'claude-haiku-4-5-20251001',\n    $3\n)\nON CONFLICT (fecha) DO UPDATE SET\n    resumen_texto = EXCLUDED.resumen_texto,\n    metricas_json = EXCLUDED.metricas_json,\n    tokens_usados = EXCLUDED.tokens_usados,\n    generado_at   = NOW()\nRETURNING id, fecha",
+        "options": {
+          "queryReplacement": "={{ [$json.resumen_texto, $json.metricas_json, $json.tokens_usados] }}"
+        }
+      }
+    },
+    {
+      "id": "00000000-0000-4001-8000-000000000007",
+      "name": "NoOp: Done",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [1520, 300],
+      "parameters": {}
+    }
+  ],
+  "connections": {
+    "Cron: 11pm AST Daily": {
+      "main": [[{"node": "PG: Query Day Stats", "type": "main", "index": 0}]]
+    },
+    "PG: Query Day Stats": {
+      "main": [[{"node": "PG: Ensure Resumen Table", "type": "main", "index": 0}]]
+    },
+    "PG: Ensure Resumen Table": {
+      "main": [[{"node": "Code: Build Haiku Prompt", "type": "main", "index": 0}]]
+    },
+    "Code: Build Haiku Prompt": {
+      "main": [[{"node": "Code: Call Haiku & Parse", "type": "main", "index": 0}]]
+    },
+    "Code: Call Haiku & Parse": {
+      "main": [[{"node": "PG: Upsert Resumen Diario", "type": "main", "index": 0}]]
+    },
+    "PG: Upsert Resumen Diario": {
+      "main": [[{"node": "NoOp: Done", "type": "main", "index": 0}]]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "saveManualExecutions": true,
+    "callerPolicy": "workflowsFromSameOwner"
+  },
+  "versionId": "11-cron-resumen-ia-v2.2"
+}

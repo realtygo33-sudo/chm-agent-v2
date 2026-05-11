@@ -1,0 +1,302 @@
+{
+  "name": "CHM — Meta Health Check (v2.2)",
+  "nodes": [
+    {
+      "id": "00000000-0000-4000-8000-000000000001",
+      "name": "Cron: Every 6h",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.1,
+      "position": [200, 300],
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "0 4,10,16,22 * * *"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000000002",
+      "name": "HTTP: Meta Graph API",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.1,
+      "position": [420, 300],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "WA_BEARER_CRED_ID",
+          "name": "WhatsApp Bearer"
+        }
+      },
+      "continueOnFail": true,
+      "parameters": {
+        "method": "GET",
+        "url": "https://graph.facebook.com/v22.0/936140748825047",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "fields",
+              "value": "quality_rating,messaging_limit,name_status"
+            }
+          ]
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000000003",
+      "name": "Code: Parse Meta Response",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [640, 300],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const raw = $input.first().json;\n\n// Handle HTTP failure or Meta API error\nif (raw.error || raw.message) {\n  return [{ json: {\n    quality_rating: 'UNKNOWN',\n    messaging_limit_tier: 'UNKNOWN',\n    name_status: null,\n    parse_error: (raw.error && raw.error.message) || raw.message || 'Meta API error',\n    phone_id: '936140748825047'\n  }}];\n}\n\n// Map both old (HIGH/MEDIUM/LOW) and new (GREEN/YELLOW/RED) formats\nconst qualityMap = { HIGH: 'GREEN', MEDIUM: 'YELLOW', LOW: 'RED' };\nconst rawQuality = (raw.quality_rating || 'UNKNOWN').toUpperCase();\nconst quality_rating = qualityMap[rawQuality] || rawQuality;\n\n// Parse messaging_limit — can be object or string\nlet messaging_limit_tier = 'UNKNOWN';\nconst ml = raw.messaging_limit;\nif (ml) {\n  if (typeof ml === 'object') {\n    messaging_limit_tier = (ml.tier || ml.messaging_limit_tier || 'UNKNOWN').toUpperCase();\n  } else {\n    messaging_limit_tier = String(ml).toUpperCase();\n  }\n}\n\nconst name_status = raw.name_status ? String(raw.name_status).slice(0, 20) : null;\n\nreturn [{ json: {\n  quality_rating,\n  messaging_limit_tier,\n  name_status,\n  phone_id: raw.id || '936140748825047',\n  parsed_at: new Date().toISOString()\n}}];"
+      }
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000000004",
+      "name": "PG: Get Last Quality Log",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.4,
+      "position": [860, 300],
+      "credentials": {
+        "postgres": {
+          "id": "mmfh11Zh1Hs0M63N",
+          "name": "realtygo_postgres"
+        }
+      },
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT (SELECT quality_rating FROM chm_meta_quality_log ORDER BY created_at DESC LIMIT 1) AS quality_rating, (SELECT messaging_limit_tier FROM chm_meta_quality_log ORDER BY created_at DESC LIMIT 1) AS messaging_limit_tier",
+        "options": {}
+      }
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000000005",
+      "name": "Code: Detect Changes",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1080, 300],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const current = $('Code: Parse Meta Response').first().json;\n\n// Previous state — null on first run (subquery returns NULL when table empty)\nconst prevData = $input.first().json || {};\nconst prev_quality = prevData.quality_rating || null;\nconst prev_tier = prevData.messaging_limit_tier || null;\n\nconst curr_quality = current.quality_rating;\nconst curr_tier = current.messaging_limit_tier;\n\nconst quality_changed = prev_quality !== null && prev_quality !== curr_quality;\nconst tier_changed = prev_tier !== null && prev_tier !== curr_tier;\n\nconst tierOrder = ['TIER_50', 'TIER_250', 'TIER_1K', 'TIER_10K', 'TIER_100K', 'UNLIMITED'];\nconst prevIdx = tierOrder.indexOf(prev_tier);\nconst currIdx = tierOrder.indexOf(curr_tier);\nconst tier_downgraded = tier_changed && prevIdx > -1 && currIdx > -1 && currIdx < prevIdx;\n\nlet alert_type = 'none';\nif (curr_quality === 'RED') alert_type = 'red';\nelse if (quality_changed && curr_quality === 'YELLOW') alert_type = 'yellow';\nelse if (tier_downgraded) alert_type = 'tier_downgrade';\n\nconst cambio_detectado = quality_changed || tier_changed;\nconst notas_parts = [];\nif (quality_changed) notas_parts.push(`Quality: ${prev_quality} → ${curr_quality}`);\nif (tier_changed) notas_parts.push(`Tier: ${prev_tier} → ${curr_tier}`);\nconst notas = notas_parts.length ? notas_parts.join(' | ') : null;\n\nreturn [{ json: {\n  quality_rating: curr_quality,\n  messaging_limit_tier: curr_tier,\n  name_status: current.name_status,\n  prev_quality,\n  prev_tier,\n  quality_changed,\n  tier_changed,\n  tier_downgraded,\n  cambio_detectado,\n  alert_type,\n  notas,\n  parsed_at: current.parsed_at\n}}];"
+      }
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000000006",
+      "name": "PG: Insert Quality Log",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.4,
+      "position": [1300, 300],
+      "credentials": {
+        "postgres": {
+          "id": "mmfh11Zh1Hs0M63N",
+          "name": "realtygo_postgres"
+        }
+      },
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "INSERT INTO chm_meta_quality_log (fecha, quality_rating, messaging_limit_tier, name_status, cambio_detectado, notas) VALUES (NOW()::DATE, $1, $2, $3, $4, $5) RETURNING id",
+        "options": {
+          "queryReplacement": "={{ [$json.quality_rating, $json.messaging_limit_tier, $json.name_status, $json.cambio_detectado, $json.notas] }}"
+        }
+      }
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000000007",
+      "name": "Switch: Alert Type",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [1520, 300],
+      "parameters": {
+        "mode": "rules",
+        "options": {},
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": { "caseSensitive": true, "leftValue": "", "typeValidation": "strict" },
+                "combinator": "and",
+                "conditions": [
+                  {
+                    "id": "sw-red-001",
+                    "operator": { "type": "string", "operation": "equals" },
+                    "leftValue": "={{ $('Code: Detect Changes').first().json.alert_type }}",
+                    "rightValue": "red"
+                  }
+                ]
+              },
+              "renameOutput": true,
+              "outputKey": "RED"
+            },
+            {
+              "conditions": {
+                "options": { "caseSensitive": true, "leftValue": "", "typeValidation": "strict" },
+                "combinator": "and",
+                "conditions": [
+                  {
+                    "id": "sw-yellow-001",
+                    "operator": { "type": "string", "operation": "equals" },
+                    "leftValue": "={{ $('Code: Detect Changes').first().json.alert_type }}",
+                    "rightValue": "yellow"
+                  }
+                ]
+              },
+              "renameOutput": true,
+              "outputKey": "YELLOW"
+            },
+            {
+              "conditions": {
+                "options": { "caseSensitive": true, "leftValue": "", "typeValidation": "strict" },
+                "combinator": "and",
+                "conditions": [
+                  {
+                    "id": "sw-tier-001",
+                    "operator": { "type": "string", "operation": "equals" },
+                    "leftValue": "={{ $('Code: Detect Changes').first().json.alert_type }}",
+                    "rightValue": "tier_downgrade"
+                  }
+                ]
+              },
+              "renameOutput": true,
+              "outputKey": "TIER_DOWN"
+            }
+          ]
+        },
+        "fallbackOutput": "extra"
+      }
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000000008",
+      "name": "Gmail: RED Alert",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [1740, 80],
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "GMAIL_CRED_ID",
+          "name": "Gmail OAuth2"
+        }
+      },
+      "parameters": {
+        "resource": "message",
+        "operation": "send",
+        "sendTo": "realtygo33@gmail.com",
+        "subject": "🚨 META QUALITY RATING RED — CHM",
+        "emailType": "html",
+        "message": "=`<div style='font-family:Arial,sans-serif;max-width:600px;margin:0 auto;padding:16px'><h2 style='color:#dc2626;border-bottom:2px solid #dc2626;padding-bottom:8px'>🚨 META QUALITY RATING RED — Charlie's Motors</h2><p style='background:#fee2e2;padding:12px;border-radius:8px;border-left:4px solid #dc2626'><strong>ACCIÓN INMEDIATA REQUERIDA.</strong> El número de WhatsApp tiene calidad ROJA. Esto puede resultar en restricciones de mensajería.</p><table style='width:100%;border-collapse:collapse;margin:16px 0'><tr style='background:#f3f4f6'><th style='padding:8px;text-align:left;border:1px solid #e5e7eb'>Campo</th><th style='padding:8px;text-align:left;border:1px solid #e5e7eb'>Valor</th></tr><tr><td style='padding:8px;border:1px solid #e5e7eb'>Quality Rating</td><td style='padding:8px;border:1px solid #e5e7eb;color:#dc2626;font-weight:bold'>RED</td></tr><tr><td style='padding:8px;border:1px solid #e5e7eb'>Estado anterior</td><td style='padding:8px;border:1px solid #e5e7eb'>${$('Code: Detect Changes').first().json.prev_quality || 'N/A'}</td></tr><tr><td style='padding:8px;border:1px solid #e5e7eb'>Messaging Tier</td><td style='padding:8px;border:1px solid #e5e7eb'>${$('Code: Detect Changes').first().json.messaging_limit_tier}</td></tr><tr><td style='padding:8px;border:1px solid #e5e7eb'>Detectado</td><td style='padding:8px;border:1px solid #e5e7eb'>${new Date().toLocaleString('es-DO', {timeZone: 'America/Santo_Domingo'})}</td></tr></table><h3 style='margin-top:20px'>Plan de Contingencia</h3><ul style='line-height:1.8'><li>Pausar envíos masivos inmediatamente</li><li>Revisar mensajes de las últimas 24h por posibles violaciones de políticas</li><li>Reducir volumen outbound al mínimo (solo responder consultas entrantes)</li><li>No enviar mensajes de marketing hasta que rating vuelva a GREEN</li><li>Contactar Meta Business Support si no se recupera en 24h</li></ul><p style='color:#6b7280;font-size:12px;margin-top:24px;border-top:1px solid #e5e7eb;padding-top:12px'>CHM Agent v2.2 — Meta Health Check Automático | ${new Date().toISOString()}</p></div>`",
+        "options": {}
+      }
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000000009",
+      "name": "Gmail: YELLOW Alert",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [1740, 300],
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "GMAIL_CRED_ID",
+          "name": "Gmail OAuth2"
+        }
+      },
+      "parameters": {
+        "resource": "message",
+        "operation": "send",
+        "sendTo": "realtygo33@gmail.com",
+        "subject": "⚠️ Meta Quality YELLOW — CHM (Monitor recomendado)",
+        "emailType": "html",
+        "message": "=`<div style='font-family:Arial,sans-serif;max-width:600px;margin:0 auto;padding:16px'><h2 style='color:#d97706;border-bottom:2px solid #d97706;padding-bottom:8px'>⚠️ Meta Quality Rating: YELLOW</h2><p style='background:#fef3c7;padding:12px;border-radius:8px;border-left:4px solid #d97706'>El número de WhatsApp bajó de <strong>GREEN</strong> a <strong>YELLOW</strong>. Acción preventiva recomendada.</p><table style='width:100%;border-collapse:collapse;margin:16px 0'><tr style='background:#f3f4f6'><th style='padding:8px;text-align:left;border:1px solid #e5e7eb'>Campo</th><th style='padding:8px;text-align:left;border:1px solid #e5e7eb'>Valor</th></tr><tr><td style='padding:8px;border:1px solid #e5e7eb'>Quality Rating</td><td style='padding:8px;border:1px solid #e5e7eb;color:#d97706;font-weight:bold'>YELLOW</td></tr><tr><td style='padding:8px;border:1px solid #e5e7eb'>Estado anterior</td><td style='padding:8px;border:1px solid #e5e7eb'>${$('Code: Detect Changes').first().json.prev_quality || 'N/A'}</td></tr><tr><td style='padding:8px;border:1px solid #e5e7eb'>Messaging Tier</td><td style='padding:8px;border:1px solid #e5e7eb'>${$('Code: Detect Changes').first().json.messaging_limit_tier}</td></tr><tr><td style='padding:8px;border:1px solid #e5e7eb'>Detectado</td><td style='padding:8px;border:1px solid #e5e7eb'>${new Date().toLocaleString('es-DO', {timeZone: 'America/Santo_Domingo'})}</td></tr></table><h3 style='margin-top:20px'>Recomendaciones</h3><ul style='line-height:1.8'><li>Monitorear el estado durante las próximas 24-48h</li><li>Revisar si hay quejas recientes de usuarios en Meta Business Manager</li><li>Evitar envíos masivos hasta que vuelva a GREEN</li><li>Asegurarse que los mensajes outbound sean relevantes y solicitados</li></ul><p style='color:#6b7280;font-size:12px;margin-top:24px;border-top:1px solid #e5e7eb;padding-top:12px'>CHM Agent v2.2 — Meta Health Check Automático | ${new Date().toISOString()}</p></div>`",
+        "options": {}
+      }
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000000010",
+      "name": "Gmail: Tier Downgrade",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [1740, 520],
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "GMAIL_CRED_ID",
+          "name": "Gmail OAuth2"
+        }
+      },
+      "parameters": {
+        "resource": "message",
+        "operation": "send",
+        "sendTo": "realtygo33@gmail.com",
+        "subject": "📉 Meta Messaging Tier Downgrade — CHM",
+        "emailType": "html",
+        "message": "=`<div style='font-family:Arial,sans-serif;max-width:600px;margin:0 auto;padding:16px'><h2 style='color:#2563eb;border-bottom:2px solid #2563eb;padding-bottom:8px'>📉 Messaging Limit Tier: Downgrade Detectado</h2><p style='background:#dbeafe;padding:12px;border-radius:8px;border-left:4px solid #2563eb'>El límite de mensajería diario de WhatsApp bajó de tier.</p><table style='width:100%;border-collapse:collapse;margin:16px 0'><tr style='background:#f3f4f6'><th style='padding:8px;text-align:left;border:1px solid #e5e7eb'>Campo</th><th style='padding:8px;text-align:left;border:1px solid #e5e7eb'>Valor</th></tr><tr><td style='padding:8px;border:1px solid #e5e7eb'>Tier anterior</td><td style='padding:8px;border:1px solid #e5e7eb'>${$('Code: Detect Changes').first().json.prev_tier || 'N/A'}</td></tr><tr><td style='padding:8px;border:1px solid #e5e7eb'>Tier actual</td><td style='padding:8px;border:1px solid #e5e7eb;color:#2563eb;font-weight:bold'>${$('Code: Detect Changes').first().json.messaging_limit_tier}</td></tr><tr><td style='padding:8px;border:1px solid #e5e7eb'>Quality Rating</td><td style='padding:8px;border:1px solid #e5e7eb'>${$('Code: Detect Changes').first().json.quality_rating}</td></tr><tr><td style='padding:8px;border:1px solid #e5e7eb'>Detectado</td><td style='padding:8px;border:1px solid #e5e7eb'>${new Date().toLocaleString('es-DO', {timeZone: 'America/Santo_Domingo'})}</td></tr></table><p>El tier de mensajería se recupera automáticamente con el tiempo cuando se mantiene calidad GREEN. No requiere acción inmediata, pero monitorear. Revisar Meta Business Manager para detalles adicionales.</p><p style='color:#6b7280;font-size:12px;margin-top:24px;border-top:1px solid #e5e7eb;padding-top:12px'>CHM Agent v2.2 — Meta Health Check Automático | ${new Date().toISOString()}</p></div>`",
+        "options": {}
+      }
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000000011",
+      "name": "NoOp: No Email Needed",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [1740, 740],
+      "parameters": {}
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000000012",
+      "name": "NoOp: Done",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [1960, 300],
+      "parameters": {}
+    }
+  ],
+  "connections": {
+    "Cron: Every 6h": {
+      "main": [[{"node": "HTTP: Meta Graph API", "type": "main", "index": 0}]]
+    },
+    "HTTP: Meta Graph API": {
+      "main": [[{"node": "Code: Parse Meta Response", "type": "main", "index": 0}]]
+    },
+    "Code: Parse Meta Response": {
+      "main": [[{"node": "PG: Get Last Quality Log", "type": "main", "index": 0}]]
+    },
+    "PG: Get Last Quality Log": {
+      "main": [[{"node": "Code: Detect Changes", "type": "main", "index": 0}]]
+    },
+    "Code: Detect Changes": {
+      "main": [[{"node": "PG: Insert Quality Log", "type": "main", "index": 0}]]
+    },
+    "PG: Insert Quality Log": {
+      "main": [[{"node": "Switch: Alert Type", "type": "main", "index": 0}]]
+    },
+    "Switch: Alert Type": {
+      "main": [
+        [{"node": "Gmail: RED Alert", "type": "main", "index": 0}],
+        [{"node": "Gmail: YELLOW Alert", "type": "main", "index": 0}],
+        [{"node": "Gmail: Tier Downgrade", "type": "main", "index": 0}],
+        [{"node": "NoOp: No Email Needed", "type": "main", "index": 0}]
+      ]
+    },
+    "Gmail: RED Alert": {
+      "main": [[{"node": "NoOp: Done", "type": "main", "index": 0}]]
+    },
+    "Gmail: YELLOW Alert": {
+      "main": [[{"node": "NoOp: Done", "type": "main", "index": 0}]]
+    },
+    "Gmail: Tier Downgrade": {
+      "main": [[{"node": "NoOp: Done", "type": "main", "index": 0}]]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "saveManualExecutions": true,
+    "callerPolicy": "workflowsFromSameOwner"
+  },
+  "versionId": "09-meta-health-v2.2"
+}

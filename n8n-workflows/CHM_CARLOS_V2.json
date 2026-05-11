@@ -1,0 +1,1991 @@
+{
+  "updatedAt": "2026-05-05T23:30:52.000Z",
+  "createdAt": "2026-05-02T23:47:24.111Z",
+  "name": "CHM Agent v2.2 - Carlos (Principal)",
+  "description": null,
+  "active": false,
+  "isArchived": false,
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "whatsapp-charlies-motors-v2",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "n01",
+      "name": "Webhook POST CHM v2",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.1,
+      "position": [
+        100,
+        380
+      ],
+      "webhookId": "b4a42327-6b5d-4bd7-94db-4cc2fddc2a06",
+      "onError": "continueRegularOutput",
+      "disabled": false
+    },
+    {
+      "parameters": {
+        "httpMethod": "GET",
+        "path": "whatsapp-charlies-motors-v2",
+        "responseMode": "lastNode",
+        "options": {}
+      },
+      "id": "n02",
+      "name": "Webhook GET Verify",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.1,
+      "position": [
+        100,
+        180
+      ],
+      "webhookId": "a7b61b5a-ba7c-4ae1-b541-9cd78987ded7",
+      "onError": "continueRegularOutput",
+      "disabled": false
+    },
+    {
+      "parameters": {
+        "respondWith": "text",
+        "responseBody": "={{ $json.query['hub.challenge'] }}",
+        "options": {
+          "responseCode": 200
+        }
+      },
+      "id": "n03",
+      "name": "Respond GET hub.challenge",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        300,
+        180
+      ],
+      "disabled": false
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={\"status\": \"ok\"}",
+        "options": {
+          "responseCode": 200
+        }
+      },
+      "id": "n04",
+      "name": "Respond POST 200 OK",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        300,
+        380
+      ],
+      "disabled": false
+    },
+    {
+      "parameters": {
+        "jsCode": "const body = $input.first().json.body || $input.first().json;\nconst entry    = body?.entry?.[0];\nconst change   = entry?.changes?.[0];\nconst value    = change?.value;\nconst metadata = value?.metadata;\nconst contacts = value?.contacts?.[0];\nconst messages = value?.messages?.[0];\nconst statuses = value?.statuses?.[0];\n\nif (statuses && !messages) {\n  return [{\n    json: {\n      _is_status_update: true,\n      status_type:  statuses.status,\n      message_id:   statuses.id,\n      sender_phone: statuses.recipient_id,\n      timestamp:    statuses.timestamp\n    }\n  }];\n}\n\nif (!messages) {\n  return [{ json: { _skip: true, reason: 'no_message_object' } }];\n}\n\nconst phone_number_id = metadata?.phone_number_id || '';\nconst sender_phone    = messages.from;\nconst message_id      = messages.id;\nconst timestamp       = parseInt(messages.timestamp || Date.now() / 1000);\nconst profile_name    = contacts?.profile?.name || null;\n\nlet msg_type         = 'unknown';\nlet msg_text         = null;\nlet msg_audio        = null;\nlet msg_image        = null;\nlet msg_button_id    = null;\nlet msg_button_title = null;\n\nif (messages.type === 'text') {\n  msg_type = 'text';\n  msg_text = messages.text?.body?.trim() || '';\n} else if (messages.type === 'audio') {\n  msg_type  = 'audio';\n  msg_audio = { id: messages.audio?.id, mime_type: messages.audio?.mime_type };\n  msg_text  = messages.audio?._transcription || '[audio sin transcripci�n]';\n} else if (messages.type === 'image') {\n  msg_type  = 'image';\n  msg_image = { id: messages.image?.id, mime_type: messages.image?.mime_type, caption: messages.image?.caption || null };\n  msg_text = messages.image?.caption || '[imagen]';\n} else if (messages.type === 'interactive') {\n  const ir = messages.interactive;\n  if (ir?.type === 'button_reply') {\n    msg_type         = 'interactive';\n    msg_button_id    = ir.button_reply?.id;\n    msg_button_title = ir.button_reply?.title;\n    msg_text         = msg_button_id;\n  } else if (ir?.type === 'list_reply') {\n    msg_type         = 'interactive';\n    msg_button_id    = ir.list_reply?.id;\n    msg_button_title = ir.list_reply?.title;\n    msg_text         = msg_button_id;\n  }\n}\n\nconst COMANDOS   = ['/reset', '/start', '/help', 'menu', 'inicio'];\nconst is_command = msg_type === 'text' && COMANDOS.includes((msg_text || '').toLowerCase().trim());\n\nreturn [{\n  json: {\n    _is_status_update: false,\n    _skip:             false,\n    sender_phone,\n    message_id,\n    timestamp,\n    profile_name,\n    phone_number_id,\n    msg_type,\n    msg_text,\n    msg_audio,\n    msg_image,\n    msg_button_id,\n    msg_button_title,\n    is_command,\n    raw_body: body\n  }\n}];"
+      },
+      "id": "n05",
+      "name": "Code: Parse & Route",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        500,
+        380
+      ],
+      "disabled": false
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "skip-check",
+              "leftValue": "={{ $json._skip }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "n06",
+      "name": "IF: Skip?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        700,
+        380
+      ],
+      "disabled": false
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "status-check",
+              "leftValue": "={{ $json._is_status_update }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "n07",
+      "name": "IF: Status Update?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        900,
+        380
+      ],
+      "disabled": false
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "UPDATE chm_engagement_metrics\nSET\n  delivered_at = CASE WHEN $2 = 'delivered' THEN NOW() ELSE delivered_at END,\n  read_at      = CASE WHEN $2 = 'read'      THEN NOW() ELSE read_at      END\nWHERE message_id = $1",
+        "options": {
+          "queryReplacement": "={{ [$json.message_id, $json.status_type] }}",
+          "connectionTimeout": 10
+        }
+      },
+      "id": "n08",
+      "name": "PG: Update Status Track",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        1100,
+        180
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "mmfh11Zh1Hs0M63N",
+          "name": "realtygo_postgres"
+        }
+      },
+      "onError": "continueRegularOutput",
+      "disabled": false
+    },
+    {
+      "parameters": {},
+      "id": "n09",
+      "name": "NoOp: End Branch",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        2500,
+        380
+      ],
+      "disabled": false
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT adquirir_lock($1, $2) as adquirido",
+        "options": {
+          "queryReplacement": "={{ [$json.sender_phone, $json.message_id] }}",
+          "connectionTimeout": 10
+        }
+      },
+      "id": "n10",
+      "name": "PG: Acquire Lock",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        1100,
+        380
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "mmfh11Zh1Hs0M63N",
+          "name": "realtygo_postgres"
+        }
+      },
+      "onError": "continueRegularOutput",
+      "disabled": false
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose"
+          },
+          "conditions": [
+            {
+              "id": "lock-ok",
+              "leftValue": "={{ $json.adquirido }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "n11",
+      "name": "IF: Lock Acquired?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        1300,
+        380
+      ],
+      "disabled": false
+    },
+    {
+      "parameters": {},
+      "id": "n12",
+      "name": "NoOp: Lock Conflict End",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        1500,
+        480
+      ],
+      "disabled": false
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT COUNT(*)::integer AS msg_count\nFROM chm_conversaciones_log\nWHERE sender_phone = $1\n  AND created_at > NOW() - INTERVAL '60 seconds'",
+        "options": {
+          "queryReplacement": "={{ [$('Code: Parse & Route').first().json.sender_phone] }}",
+          "connectionTimeout": 10
+        }
+      },
+      "id": "n13",
+      "name": "PG: Rate Count",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        1500,
+        380
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "mmfh11Zh1Hs0M63N",
+          "name": "realtygo_postgres"
+        }
+      },
+      "onError": "continueRegularOutput",
+      "disabled": false
+    },
+    {
+      "parameters": {
+        "jsCode": "const item = $input.first().json;\nlet parseData = {};\ntry { parseData = $('Code: Parse & Route').first().json; } catch(e) {}\nconst msg_count = parseInt(item.msg_count || item.count || 0);\nconst LIMIT = 30;\n\nif (msg_count >= LIMIT) {\n  return [{ json: { ...parseData, _rate_limited: true, rate_msg_count: msg_count, warning_message: `?? Has enviado muchos mensajes en poco tiempo. Por favor espera un momento antes de continuar.` } }];\n}\n\nreturn [{ json: { ...parseData, _rate_limited: false, rate_msg_count: msg_count } }];"
+      },
+      "id": "n14",
+      "name": "Code: Rate Limiter",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1700,
+        380
+      ],
+      "disabled": false
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "rate-check",
+              "leftValue": "={{ $json._rate_limited }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "n15",
+      "name": "IF: Rate Limited?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        1900,
+        380
+      ],
+      "disabled": false
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ 'https://graph.facebook.com/v20.0/' + $json.phone_number_id + '/messages' }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "options": {
+          "timeout": 15000
+        },
+        "contentType": "json",
+        "jsonBody": "={{ JSON.stringify({messaging_product:'whatsapp',recipient_type:'individual',to:$json.sender_phone,type:'text',text:{preview_url:false,body:$json.warning_message || '⚠️ Demasiados mensajes. Por favor espera un momento.'}}) }}"
+      },
+      "id": "n16",
+      "name": "HTTP: Send Rate Warning",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.1,
+      "position": [
+        2100,
+        480
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "VjS0nBfyxa3gNj3C",
+          "name": "Header Auth account"
+        }
+      },
+      "onError": "continueRegularOutput",
+      "disabled": false
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT liberar_lock($1)",
+        "options": {
+          "queryReplacement": "={{ [$json.sender_phone] }}",
+          "connectionTimeout": 10
+        }
+      },
+      "id": "n17",
+      "name": "PG: Release Lock (rate)",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        2300,
+        480
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "mmfh11Zh1Hs0M63N",
+          "name": "realtygo_postgres"
+        }
+      },
+      "onError": "continueRegularOutput",
+      "disabled": false
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT * FROM chm_leads_estado WHERE sender_phone = $1 LIMIT 1",
+        "options": {
+          "queryReplacement": "={{ [$('Code: Parse & Route').first().json.sender_phone] }}",
+          "connectionTimeout": 10
+        }
+      },
+      "id": "n18",
+      "name": "PG: Load Lead State",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        2700,
+        380
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "mmfh11Zh1Hs0M63N",
+          "name": "realtygo_postgres"
+        }
+      },
+      "onError": "continueRegularOutput",
+      "disabled": false
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const items = $input.all();\nconst dbRow = items.length > 0 ? items[0].json : null;\nlet parseData = {};\ntry { parseData = $('Code: Parse & Route').first().json; } catch(e) {}\nconst now_ts = Math.floor(Date.now() / 1000);\n\nconst is_new = !dbRow || !dbRow.sender_phone;\n\nif (is_new) {\n  return [{ json: { ...parseData, is_new: true, tipo_recurrencia: null, paso_actual: 0, datos_lead: {}, nombre: null, modo_inicial: null, vehiculo_interes: null, handoff_activo: false, completado: false, conversaciones_previas: 0, ventana_temporal: null, lead_score: 0, elapsed_min: 0, elapsed_days: 0, created_at_ts: now_ts } }];\n}\n\nconst completado_at = dbRow.completado_at ? new Date(dbRow.completado_at).getTime() / 1000 : null;\nconst updated_at    = dbRow.updated_at    ? new Date(dbRow.updated_at).getTime()    / 1000 : null;\nconst created_at    = dbRow.created_at    ? new Date(dbRow.created_at).getTime()    / 1000 : null;\nconst last_activity = completado_at || updated_at || created_at || 0;\nconst elapsed_secs  = now_ts - last_activity;\nconst elapsed_min   = elapsed_secs / 60;\nconst elapsed_days  = elapsed_secs / 86400;\n\nlet ventana_temporal, tipo_recurrencia;\nif (!dbRow.completado) {\n  if      (elapsed_min  <  30) ventana_temporal = 'activo';\n  else if (elapsed_min  < 360) ventana_temporal = '30min_6h';\n  else if (elapsed_days <   7) ventana_temporal = '6h_7d';\n  else if (elapsed_days < 180) ventana_temporal = '7d_6m';\n  else                         ventana_temporal = 'mas_6m';\n  tipo_recurrencia = 'incompleto';\n} else {\n  ventana_temporal = elapsed_days < 7 ? '6h_7d' : (elapsed_days < 180 ? '7d_6m' : 'mas_6m');\n  tipo_recurrencia = elapsed_days < 180 ? 'completado' : 'lejano';\n}\n\nlet datos_lead = {};\ntry {\n  datos_lead = typeof dbRow.datos_lead === 'string' ? JSON.parse(dbRow.datos_lead) : (dbRow.datos_lead || {});\n} catch(e) { datos_lead = {}; }\n\nreturn [{ json: { ...parseData, is_new: false, tipo_recurrencia, ventana_temporal, paso_actual: dbRow.paso_actual || 0, datos_lead, nombre: dbRow.nombre || datos_lead.nombre || null, modo_inicial: dbRow.modo_inicial || null, vehiculo_interes: dbRow.vehiculo_interes || null, handoff_activo: dbRow.handoff_activo || false, completado: dbRow.completado || false, conversaciones_previas: dbRow.conversaciones_previas || 0, lead_score: dbRow.lead_score || 0, elapsed_min: Math.round(elapsed_min), elapsed_days: Math.round(elapsed_days), created_at_ts: created_at } }];"
+      },
+      "id": "n19",
+      "name": "Code: Load Lead State",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2900,
+        380
+      ],
+      "disabled": false
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "len-check",
+              "leftValue": "={{ ($json.msg_text || '').length > 500 }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "n20",
+      "name": "IF: Message Too Long?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        3100,
+        380
+      ],
+      "disabled": false
+    },
+    {
+      "parameters": {
+        "jsCode": "const item = $input.first().json;\nconst original = item.msg_text || '';\nconst truncated = original.substring(0, 497) + '...';\nreturn [{ json: { ...item, msg_text: truncated, _was_truncated: true } }];"
+      },
+      "id": "n21",
+      "name": "Code: Truncate",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3300,
+        480
+      ],
+      "disabled": false
+    },
+    {
+      "parameters": {
+        "modelName": "models/gemini-1.5-flash"
+      },
+      "id": "n22",
+      "name": "Gemini Chat Model",
+      "type": "@n8n/n8n-nodes-langchain.lmChatGoogleGemini",
+      "typeVersion": 1,
+      "position": [
+        3700,
+        580
+      ],
+      "credentials": {
+        "googlePalmApi": {
+          "id": "L8Hq82g6EO0WOzhS",
+          "name": "Google Gemini API"
+        }
+      },
+      "disabled": false
+    },
+    {
+      "parameters": {
+        "sessionIdType": "fromInput",
+        "tableName": "n8n_chat_histories",
+        "contextWindowLength": 12
+      },
+      "id": "n23",
+      "name": "PG Memory (Gemini)",
+      "type": "@n8n/n8n-nodes-langchain.memoryPostgresChat",
+      "typeVersion": 1,
+      "position": [
+        3700,
+        720
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "mmfh11Zh1Hs0M63N",
+          "name": "realtygo_postgres"
+        }
+      },
+      "disabled": false
+    },
+    {
+      "parameters": {
+        "promptType": "auto"
+      },
+      "id": "n24",
+      "name": "AI Agent (Gemini)",
+      "type": "@n8n/n8n-nodes-langchain.agent",
+      "typeVersion": 1.8,
+      "position": [
+        3900,
+        380
+      ],
+      "onError": "continueRegularOutput",
+      "disabled": false
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose"
+          },
+          "conditions": [
+            {
+              "id": "gemini-err",
+              "leftValue": "={{ !$json.output || String($json.output || '').trim() === '' || $json.error !== undefined }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "n25",
+      "name": "IF: Gemini Error?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        4100,
+        380
+      ],
+      "disabled": false
+    },
+    {
+      "parameters": {
+        "model": "claude-2"
+      },
+      "id": "n26",
+      "name": "Anthropic Chat Model",
+      "type": "@n8n/n8n-nodes-langchain.lmChatAnthropic",
+      "typeVersion": 1,
+      "position": [
+        4300,
+        580
+      ],
+      "credentials": {
+        "anthropicApi": {
+          "id": "SdzDNTp2jxEcZrcY",
+          "name": "Anthropic account"
+        }
+      },
+      "disabled": false
+    },
+    {
+      "parameters": {
+        "sessionIdType": "fromInput",
+        "tableName": "n8n_chat_histories",
+        "contextWindowLength": 12
+      },
+      "id": "n27",
+      "name": "PG Memory (Haiku)",
+      "type": "@n8n/n8n-nodes-langchain.memoryPostgresChat",
+      "typeVersion": 1,
+      "position": [
+        4300,
+        720
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "mmfh11Zh1Hs0M63N",
+          "name": "realtygo_postgres"
+        }
+      },
+      "disabled": false
+    },
+    {
+      "parameters": {
+        "promptType": "auto"
+      },
+      "id": "n28",
+      "name": "AI Agent (Haiku fallback)",
+      "type": "@n8n/n8n-nodes-langchain.agent",
+      "typeVersion": 1.8,
+      "position": [
+        4300,
+        380
+      ],
+      "onError": "continueRegularOutput",
+      "disabled": false
+    },
+    {
+      "parameters": {
+        "jsCode": "const aiItem = $input.first().json;\nconst rawText = aiItem.output || '';\n\nlet stateData = {};\ntry { stateData = $('Code: Load Lead State').first().json; } catch(e) {\n  try { stateData = $('Code: Truncate').first().json; } catch(e2) {}\n}\n\nlet ai_parsed = {};\nlet jsonStr = '';\nlet jsonBlockToStrip = '';\nconst mdMatch = rawText.match(/```json\\s*([\\s\\S]*?)```/);\nif (mdMatch) { jsonStr = mdMatch[1]; jsonBlockToStrip = mdMatch[0]; }\nif (!jsonStr) { const objMatch = rawText.match(/\\{[\\s\\S]*\\}/); if (objMatch) { jsonStr = objMatch[0]; jsonBlockToStrip = objMatch[0]; } }\ntry { ai_parsed = JSON.parse(jsonStr); } catch(e) { ai_parsed = {}; }\n\nconst ai_message = (jsonBlockToStrip ? rawText.replace(jsonBlockToStrip, '') : rawText).trim() || rawText;\n\nconst intencion          = ai_parsed.intencion          || 'otro';\nconst datos_extraidos    = ai_parsed.datos_extraidos    || {};\nconst confianza          = ai_parsed.confianza          || 0.5;\nconst vehiculo_detectado = datos_extraidos.vehiculo     || ai_parsed.vehiculo_detectado || null;\nconst filtros_expl       = datos_extraidos.filtros      || ai_parsed.filtros_exploratorios || {};\nconst nec_clarif         = ai_parsed.necesita_clarificacion || false;\nconst es_ubicacion       = intencion === 'ubicacion' || (ai_parsed.es_solicitud_ubicacion || false);\n\nreturn [{ json: { ...stateData, ai_raw: rawText, ai_parsed: { intencion, datos_extraidos, confianza, vehiculo_detectado, filtros_exploratorios: filtros_expl, necesita_clarificacion: nec_clarif, razon_clarificacion: ai_parsed.razon_clarificacion || null, es_solicitud_ubicacion: es_ubicacion }, ai_message } }];"
+      },
+      "id": "n29",
+      "name": "Code: Parse AI Output",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        4500,
+        380
+      ],
+      "disabled": false
+    },
+    {
+      "parameters": {
+        "jsCode": "const item = $input.first().json;\nconst estado = item;\nconst ai = item.ai_parsed || {};\nconst intencion       = ai.intencion || 'otro';\nconst paso_actual     = estado.paso_actual || 0;\nconst is_new          = estado.is_new;\nconst tipo_recurrencia = estado.tipo_recurrencia;\nconst ventana         = estado.ventana_temporal;\nconst nombre          = estado.nombre || ai.datos_extraidos?.nombre || null;\nconst is_command      = estado.is_command;\nconst msg_type        = estado.msg_type;\nconst msg_button_id   = estado.msg_button_id;\nconst msg_text        = estado.msg_text;\n\nconst go = (step, action, params = {}) => [{ json: { ...item, siguiente_paso: step, accion: action, step_params: params } }];\n\nif (is_command) return go('PASO_0', 'reset_y_bienvenida', { reset: true });\nif (intencion === 'handoff_humano') return go('PASO_HANDOFF', 'handoff_humano', { nombre });\nif (intencion === 'ubicacion' || ai.es_solicitud_ubicacion) return go('PASO_UBICACION', 'enviar_ubicacion', { nombre });\n\nif (!is_new) {\n  if (ventana === '30min_6h' && tipo_recurrencia === 'incompleto' && paso_actual > 0) {\n    if (msg_button_id === 'btn_nueva_consulta') return go('PASO_0', 'nueva_consulta_recurrente', { reset_parcial: true });\n    if (msg_button_id !== 'btn_continuar' && paso_actual > 1)\n      return go('PASO_BIENVENIDA_RECURRENTE', 'bienvenida_incompleto', { vehiculo: estado.vehiculo_interes, paso_retomar: paso_actual });\n  }\n  if (ventana === '6h_7d' && paso_actual > 0 && !msg_button_id)\n    return go('PASO_BIENVENIDA_RECURRENTE', 'bienvenida_nueva', { tipo: tipo_recurrencia, nombre });\n  if (ventana === '7d_6m' && !msg_button_id)\n    return go('PASO_BIENVENIDA_RECURRENTE', 'bienvenida_lejano', { vehiculo: estado.vehiculo_interes, nombre });\n  if (ventana === 'mas_6m')\n    return go('PASO_0', 'reset_completo_lejano', { reset: true });\n}\n\nif (is_new && !nombre && intencion === 'consulta_directa' && ai.vehiculo_detectado?.marca)\n  return go('PASO_2A_SEARCH', 'consulta_directa_inicial', { vehiculo: ai.vehiculo_detectado, pedir_nombre_despues: true });\n\nif (is_new || paso_actual === 0) {\n  if (intencion === 'saludo' || intencion === 'otro' || !nombre)\n    return go('PASO_0', 'bienvenida_nuevo', {});\n}\n\nif (paso_actual === 0 && (intencion === 'nombre' || nombre))\n  return go('PASO_1_DONE', 'guardar_nombre_ir_intencion', { nombre: ai.datos_extraidos?.nombre || nombre });\n\nif (paso_actual <= 1) {\n  if (intencion === 'consulta_directa' && ai.vehiculo_detectado?.marca)\n    return go('PASO_2A_SEARCH', 'buscar_vehiculo_directo', { vehiculo: ai.vehiculo_detectado });\n  if (intencion === 'consulta_exploratoria')\n    return go('PASO_2B_SEARCH', 'buscar_exploratorio', { filtros: ai.filtros_exploratorios });\n  if (ai.necesita_clarificacion)\n    return go('PASO_1_CLARIFY', 'pedir_clarificacion', { razon: ai.razon_clarificacion });\n}\n\nif ((estado.datos_lead?.intentos_clarif || 0) >= 2)\n  return go('PASO_HANDOFF', 'handoff_confundido', { nombre });\n\nif (paso_actual === 2 && estado.modo_inicial === 'directo') {\n  if (msg_button_id === 'btn_es_este' || intencion === 'consulta_directa')\n    return go('PASO_3_TRADEIN', 'preguntar_tradein', {});\n  if (msg_button_id === 'btn_no_es_este' || msg_text?.toLowerCase()?.includes('no es'))\n    return go('PASO_1_DONE', 'volver_a_buscar', {});\n}\n\nif (paso_actual === 2 && estado.modo_inicial === 'exploratorio') {\n  if (msg_button_id === 'btn_ver_mas')\n    return go('PASO_2B_SEARCH', 'paginar_exploratorio', { filtros: estado.datos_lead?.filtros_exploratorios });\n  if (msg_button_id === 'btn_opciones_agotadas' || item.all_exhausted)\n    return go('PASO_2B_AGOTADO', 'mostrar_salidas_exploratorio', {});\n  if (msg_button_id?.startsWith('btn_quiero_') || intencion === 'consulta_directa')\n    return go('PASO_3_TRADEIN', 'preguntar_tradein', {});\n}\n\nif (paso_actual === 3) {\n  if (msg_button_id === 'btn_tradein_si' || intencion === 'trade_in')\n    return go('PASO_3_DATOS', 'pedir_datos_tradein', {});\n  if (msg_button_id === 'btn_tradein_no')\n    return go('PASO_4_PAGO', 'preguntar_metodo_pago', {});\n  if (intencion === 'trade_in' && ai.datos_extraidos?.trade_in_marca)\n    return go('PASO_3_FOTOS', 'preguntar_fotos_tradein', { trade_in: ai.datos_extraidos });\n  if (msg_button_id === 'btn_enviar_fotos')\n    return go('PASO_3_ESPERANDO_FOTOS', 'esperar_fotos_tradein', {});\n  if (msg_type === 'image' || msg_button_id === 'btn_sin_fotos')\n    return go('PASO_4_PAGO', 'preguntar_metodo_pago', {});\n}\n\nif (paso_actual === 4) {\n  const metodo = ai.datos_extraidos?.metodo || '';\n  if (msg_button_id === 'btn_contado'       || metodo === 'CONTADO')\n    return go('PASO_8_DATOS', 'contado_saltar_datos', { metodo: 'CONTADO' });\n  if (msg_button_id === 'btn_financiamiento' || metodo === 'FINANCIAMIENTO')\n    return go('PASO_5_LABORAL', 'preguntar_situacion_laboral', { metodo: 'FINANCIAMIENTO' });\n}\n\nif (paso_actual === 5 && intencion === 'laboral')\n  return go('PASO_6_INGRESOS', 'preguntar_ingresos', { laboral: ai.datos_extraidos?.situacion_laboral });\nif (paso_actual === 6 && intencion === 'ingresos')\n  return go('PASO_7_CREDITO', 'preguntar_credito', { ingresos: ai.datos_extraidos?.ingresos });\nif (paso_actual === 7 && intencion === 'credito')\n  return go('PASO_7B_INICIAL', 'preguntar_inicial', { credito: ai.datos_extraidos?.credito });\nif (paso_actual === 8 && intencion === 'inicial')\n  return go('PASO_8_DATOS', 'pedir_datos_personales', { inicial: ai.datos_extraidos?.inicial_monto });\n\nif ((paso_actual === 8 || paso_actual === 9) && intencion === 'datos_personales')\n  return go('PASO_9_CIERRE', 'procesar_datos_y_cerrar', { cedula: ai.datos_extraidos?.cedula, provincia: ai.datos_extraidos?.provincia });\n\nif (estado.completado && ventana === 'activo')\n  return go('PASO_POST_CIERRE', 'sugerencias_post_cierre', { nombre });\n\nreturn go('PASO_' + paso_actual + '_CONTINUAR', 'responder_con_ai', { respuesta_ai: estado.ai_message, paso: paso_actual });"
+      },
+      "id": "n30",
+      "name": "Code: Decisor de Paso",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        4700,
+        380
+      ],
+      "disabled": false
+    },
+    {
+      "parameters": {
+        "jsCode": "const item = $input.first().json;\nconst accion = item.accion || '';\n\nconst VEHICLE  = ['buscar_vehiculo_directo','consulta_directa_inicial','volver_a_buscar'];\nconst EXPLORE  = ['buscar_exploratorio','paginar_exploratorio','mostrar_salidas_exploratorio'];\nconst DATOS    = ['procesar_datos_y_cerrar','contado_saltar_datos','pedir_datos_tradein','procesar_foto_tradein'];\nconst HANDOFF  = ['handoff_humano','handoff_confundido'];\n\nlet route = 'text';\nif (VEHICLE.includes(accion))           route = 'vehicle';\nelse if (EXPLORE.includes(accion))      route = 'explore';\nelse if (DATOS.includes(accion))        route = 'datos';\nelse if (accion === 'enviar_ubicacion') route = 'location';\nelse if (HANDOFF.includes(accion))      route = 'handoff';\n\nreturn [{ json: { ...item, route } }];"
+      },
+      "id": "n31",
+      "name": "Code: Route Classifier",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        4900,
+        380
+      ],
+      "disabled": false
+    },
+    {
+      "parameters": {
+        "mode": "rules",
+        "rules": {
+          "rules": [
+            {
+              "outputIndex": 0,
+              "conditions": {
+                "options": {
+                  "version": 2,
+                  "leftValue": "",
+                  "caseSensitive": true,
+                  "typeValidation": "strict"
+                },
+                "conditions": [
+                  {
+                    "id": "r0",
+                    "leftValue": "={{ $json.route }}",
+                    "rightValue": "text",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              }
+            },
+            {
+              "outputIndex": 1,
+              "conditions": {
+                "options": {
+                  "version": 2,
+                  "leftValue": "",
+                  "caseSensitive": true,
+                  "typeValidation": "strict"
+                },
+                "conditions": [
+                  {
+                    "id": "r1",
+                    "leftValue": "={{ $json.route }}",
+                    "rightValue": "vehicle",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              }
+            },
+            {
+              "outputIndex": 2,
+              "conditions": {
+                "options": {
+                  "version": 2,
+                  "leftValue": "",
+                  "caseSensitive": true,
+                  "typeValidation": "strict"
+                },
+                "conditions": [
+                  {
+                    "id": "r2",
+                    "leftValue": "={{ $json.route }}",
+                    "rightValue": "explore",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              }
+            },
+            {
+              "outputIndex": 3,
+              "conditions": {
+                "options": {
+                  "version": 2,
+                  "leftValue": "",
+                  "caseSensitive": true,
+                  "typeValidation": "strict"
+                },
+                "conditions": [
+                  {
+                    "id": "r3",
+                    "leftValue": "={{ $json.route }}",
+                    "rightValue": "datos",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              }
+            },
+            {
+              "outputIndex": 4,
+              "conditions": {
+                "options": {
+                  "version": 2,
+                  "leftValue": "",
+                  "caseSensitive": true,
+                  "typeValidation": "strict"
+                },
+                "conditions": [
+                  {
+                    "id": "r4",
+                    "leftValue": "={{ $json.route }}",
+                    "rightValue": "location",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              }
+            },
+            {
+              "outputIndex": 5,
+              "conditions": {
+                "options": {
+                  "version": 2,
+                  "leftValue": "",
+                  "caseSensitive": true,
+                  "typeValidation": "strict"
+                },
+                "conditions": [
+                  {
+                    "id": "r5",
+                    "leftValue": "={{ $json.route }}",
+                    "rightValue": "handoff",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              }
+            }
+          ]
+        },
+        "options": {
+          "fallbackOutput": "none"
+        }
+      },
+      "id": "n32",
+      "name": "Switch: Route",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.4,
+      "position": [
+        5100,
+        380
+      ],
+      "disabled": false
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ 'https://graph.facebook.com/v20.0/' + $json.phone_number_id + '/messages' }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "options": {
+          "timeout": 15000
+        },
+        "contentType": "json",
+        "jsonBody": "={{ JSON.stringify({messaging_product:'whatsapp',recipient_type:'individual',to:$json.sender_phone,type:'text',text:{preview_url:false,body:$json.ai_message || 'Un momento, por favor.'}}) }}"
+      },
+      "id": "n33",
+      "name": "HTTP: Send Text",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.1,
+      "position": [
+        5300,
+        200
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "VjS0nBfyxa3gNj3C",
+          "name": "Header Auth account"
+        }
+      },
+      "onError": "continueRegularOutput",
+      "disabled": false
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT ic.*,\n  similarity(LOWER(ic.marca), LOWER($1)) AS sim_marca,\n  similarity(LOWER(ic.modelo), LOWER($2)) AS sim_modelo\nFROM inventario_charlies ic\nWHERE ic.disponible = true\n  AND (\n    (LOWER(ic.marca) = LOWER($1) AND LOWER(ic.modelo) = LOWER($2))\n    OR (\n      similarity(LOWER(ic.marca), LOWER($1)) > 0.4\n      AND ($2::text IS NULL OR similarity(LOWER(ic.modelo), LOWER($2)) > 0.4)\n    )\n  )\n  AND ($3::integer IS NULL OR ic.anio = $3::integer)\nORDER BY\n  CASE WHEN LOWER(ic.marca) = LOWER($1) AND LOWER(ic.modelo) = LOWER($2) THEN 0\n       WHEN LOWER(ic.marca) = LOWER($1) THEN 1\n       ELSE 2\n  END,\n  ic.anio DESC\nLIMIT 5",
+        "options": {
+          "queryReplacement": "={{ [\n  $json.step_params?.vehiculo?.marca || $json.ai_parsed?.vehiculo_detectado?.marca || null,\n  $json.step_params?.vehiculo?.modelo || $json.ai_parsed?.vehiculo_detectado?.modelo || null,\n  ($json.step_params?.vehiculo?.anio || $json.ai_parsed?.vehiculo_detectado?.anio) ? parseInt($json.step_params?.vehiculo?.anio || $json.ai_parsed?.vehiculo_detectado?.anio) : null\n] }}",
+          "connectionTimeout": 10
+        }
+      },
+      "id": "n34",
+      "name": "PG: Buscar Vehiculo",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        5300,
+        380
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "mmfh11Zh1Hs0M63N",
+          "name": "realtygo_postgres"
+        }
+      },
+      "onError": "continueRegularOutput",
+      "disabled": false
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT ic.*\nFROM inventario_charlies ic\nWHERE ic.disponible = true\n  AND NOT (ic.id = ANY($1::integer[]))\n  AND ($2::text IS NULL OR LOWER(ic.condicion) = LOWER($2))\n  AND ($3::text IS NULL OR LOWER(ic.marca)    = LOWER($3))\n  AND ($4::numeric IS NULL OR ic.precio_usd  <= $4::numeric)\nORDER BY ic.created_at DESC\nLIMIT 3",
+        "options": {
+          "queryReplacement": "={{ [\n  $json.datos_lead?.vehiculos_vistos?.length > 0 ? $json.datos_lead.vehiculos_vistos : [-1],\n  $json.step_params?.filtros?.condicion || null,\n  $json.step_params?.filtros?.marca     || null,\n  $json.step_params?.filtros?.precio_max ? parseFloat($json.step_params.filtros.precio_max) : null\n] }}",
+          "connectionTimeout": 10
+        }
+      },
+      "id": "n35",
+      "name": "PG: Exploratorio",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        5300,
+        600
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "mmfh11Zh1Hs0M63N",
+          "name": "realtygo_postgres"
+        }
+      },
+      "onError": "continueRegularOutput",
+      "disabled": false
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const allItems = $input.all();\nconst rows = allItems.map(it => it.json).filter(r => r && r.id);\nlet stateData = {};\ntry { stateData = $('Code: Route Classifier').first().json; } catch(e) {}\nconst MEDIA_BASE = 'https://realtygo-n8n.jk7rr3.easypanel.host/media/vehiculos';\n\nif (!rows || rows.length === 0) {\n  return [{ json: { ...stateData, vehiculo_encontrado: false, ambiguo: false, candidatos: [], vehiculo: null, mensaje_no_encontrado: 'No encontr� ese veh�culo en el inventario. �Quieres que busque opciones similares?' } }];\n}\n\nif (rows.length > 1) {\n  const candidatos = rows.slice(0, 3).map(r => ({ id: r.id, vehicle_id: r.vehicle_id || String(r.id), nombre: r.marca + ' ' + r.modelo + ' ' + r.anio, precio_fmt: r.precio_usd ? 'USD $' + Number(r.precio_usd).toLocaleString() : 'Consultar', marca: r.marca, modelo: r.modelo, anio: r.anio, url_web: r.url_web }));\n  return [{ json: { ...stateData, vehiculo_encontrado: true, ambiguo: true, candidatos, vehiculo: null } }];\n}\n\nconst v = rows[0];\nconst vid = v.vehicle_id || String(v.id);\nlet fotos = [];\ntry { fotos = typeof v.fotos_extra === 'string' ? JSON.parse(v.fotos_extra) : (v.fotos_extra || []); } catch(e) {}\n\nconst gif_url   = v.gif_path   ? MEDIA_BASE + '/' + vid + '/galeria.gif' : null;\nconst video_url = v.video_path ? MEDIA_BASE + '/' + vid + '/video.mp4'   : null;\nconst foto1_url = fotos[0] || v.url_imagen || null;\nconst precio_fmt = v.precio_usd ? 'USD $' + Number(v.precio_usd).toLocaleString() : 'Precio a consultar';\nconst specs = [v.motor ? 'Motor ' + v.motor : null, v.transmision || null, v.traccion || null].filter(Boolean).join(' | ');\nconst card_text = ['?? ' + v.marca + ' ' + v.modelo + ' ' + v.anio, '?? Precio: ' + precio_fmt, specs ? '?? ' + specs : null, v.url_web ? '?? ' + v.url_web : null].filter(Boolean).join('\\n');\n\nreturn [{ json: { ...stateData, vehiculo_encontrado: true, ambiguo: false, candidatos: [], vehiculo: { id: v.id, vehicle_id: vid, nombre: v.marca + ' ' + v.modelo + ' ' + v.anio, marca: v.marca, modelo: v.modelo, anio: v.anio, precio_usd: v.precio_usd, precio_fmt, motor: v.motor, transmision: v.transmision, traccion: v.traccion, combustible: v.combustible, condicion: v.condicion, url_web: v.url_web, foto1_url, foto2_url: fotos[1]||null, foto3_url: fotos[2]||null, gif_url, video_url, card_text, fotos_extra: fotos } } }];"
+      },
+      "id": "n36",
+      "name": "Code: Buscar Vehiculo (N7)",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        5500,
+        380
+      ],
+      "disabled": false
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ 'https://graph.facebook.com/v20.0/' + $json.phone_number_id + '/messages' }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "options": {
+          "timeout": 15000
+        },
+        "contentType": "json",
+        "jsonBody": "={{ !$json.vehiculo_encontrado ? JSON.stringify({messaging_product:'whatsapp',recipient_type:'individual',to:$json.sender_phone,type:'text',text:{body:$json.mensaje_no_encontrado||$json.ai_message||'No encontré ese vehículo. ¿Quieres buscar algo similar?'}}) : $json.ambiguo ? JSON.stringify({messaging_product:'whatsapp',recipient_type:'individual',to:$json.sender_phone,type:'text',text:{body:'Encontré varias opciones:\n'+($json.candidatos||[]).slice(0,3).map((c,i)=>((i+1)+'. '+c.nombre+' — '+c.precio_fmt)).join('\n')+'\n\n¿Cuál te interesa? Responde 1, 2 o 3.'}}) : JSON.stringify({messaging_product:'whatsapp',recipient_type:'individual',to:$json.sender_phone,type:'interactive',interactive:{type:'button',header:$json.vehiculo?.foto1_url?{type:'image',image:{link:$json.vehiculo.foto1_url}}:{type:'text',text:'Vehículo disponible'},body:{text:$json.vehiculo?.card_text||$json.ai_message||'Vehículo en inventario'},action:{buttons:[{type:'reply',reply:{id:'btn_es_este',title:'Sí, ese es!'}},{type:'reply',reply:{id:'btn_no_es_este',title:'No es ese'}}]}}}) }}"
+      },
+      "id": "n37",
+      "name": "HTTP: Send Vehicle Cards",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.1,
+      "position": [
+        5700,
+        380
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "VjS0nBfyxa3gNj3C",
+          "name": "Header Auth account"
+        }
+      },
+      "onError": "continueRegularOutput",
+      "disabled": false
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const allItems = $input.all();\nconst rows = allItems.map(it => it.json).filter(r => r && r.id);\nlet stateData = {};\ntry { stateData = $('Code: Route Classifier').first().json; } catch(e) {}\nconst vehiculos_vistos = stateData.datos_lead?.vehiculos_vistos || [];\n\nif (!rows || rows.length === 0) {\n  return [{ json: { ...stateData, vehiculos_batch: [], has_more: false, all_exhausted: true, total_vistos: vehiculos_vistos.length, msg_agotado: '�Esas son todas las opciones disponibles que coinciden con tu b�squeda!' } }];\n}\n\nconst cards = rows.map(v => {\n  let fotos = [];\n  try { fotos = typeof v.fotos_extra === 'string' ? JSON.parse(v.fotos_extra) : (v.fotos_extra || []); } catch(e) {}\n  const vid = v.vehicle_id || String(v.id);\n  return { id: v.id, vehicle_id: vid, nombre: v.marca + ' ' + v.modelo + ' ' + v.anio, precio_fmt: v.precio_usd ? 'USD $' + Number(v.precio_usd).toLocaleString() : 'Consultar', motor: v.motor, transmision: v.transmision, traccion: v.traccion, foto_url: fotos[0] || v.url_imagen || null, url_web: v.url_web };\n});\n\nconst nuevos_vistos = [...new Set([...vehiculos_vistos, ...rows.map(v => v.id)])];\n\nreturn [{ json: { ...stateData, vehiculos_batch: cards, has_more: rows.length >= 3, all_exhausted: false, total_vistos: nuevos_vistos.length, vehiculos_vistos_actualizados: nuevos_vistos } }];"
+      },
+      "id": "n38",
+      "name": "Code: Paginacion Exploratoria (N8)",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        5500,
+        600
+      ],
+      "disabled": false
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ 'https://graph.facebook.com/v20.0/' + $json.phone_number_id + '/messages' }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "options": {
+          "timeout": 15000
+        },
+        "contentType": "json",
+        "jsonBody": "={{ $json.all_exhausted ? JSON.stringify({messaging_product:'whatsapp',recipient_type:'individual',to:$json.sender_phone,type:'interactive',interactive:{type:'button',body:{text:$json.msg_agotado||'Se agotaron las opciones.'},action:{buttons:[{type:'reply',reply:{id:'btn_hablar_asesor',title:'Hablar con asesor'}},{type:'reply',reply:{id:'btn_nueva_busqueda',title:'Nueva búsqueda'}}]}}}) : JSON.stringify({messaging_product:'whatsapp',recipient_type:'individual',to:$json.sender_phone,type:'interactive',interactive:{type:'list',body:{text:'Aquí tienes más opciones disponibles:'},action:{button:'Ver opciones',sections:[{title:'Vehículos disponibles',rows:($json.vehiculos_batch||[]).map(c=>({id:'btn_quiero_'+c.vehicle_id,title:(c.nombre||'Vehículo').substring(0,24),description:(c.precio_fmt||'Consultar').substring(0,72)})).concat($json.has_more?[{id:'btn_ver_mas',title:'Ver más opciones',description:'Mostrar siguiente grupo'}]:[{id:'btn_opciones_agotadas',title:'No me convence ninguno'}])}]}}}) }}"
+      },
+      "id": "n39",
+      "name": "HTTP: Send Explore Cards",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.1,
+      "position": [
+        5700,
+        600
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "VjS0nBfyxa3gNj3C",
+          "name": "Header Auth account"
+        }
+      },
+      "onError": "continueRegularOutput",
+      "disabled": false
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ 'https://graph.facebook.com/v20.0/' + $json.phone_number_id + '/messages' }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "options": {
+          "timeout": 15000
+        },
+        "contentType": "json",
+        "jsonBody": "={{ $json.cedula_valida === false ? JSON.stringify({messaging_product:'whatsapp',recipient_type:'individual',to:$json.sender_phone,type:'text',text:{body:$json.cedula_error||'Cédula no válida. Por favor verifica el número.'}}) : JSON.stringify({messaging_product:'whatsapp',recipient_type:'individual',to:$json.sender_phone,type:'interactive',interactive:{type:'button',body:{text:$json.ai_message||'Datos recibidos. ¿Confirmas que la información está correcta?'},action:{buttons:[{type:'reply',reply:{id:'btn_confirmar_datos',title:'✅ Confirmar'}},{type:'reply',reply:{id:'btn_corregir_datos',title:'✏️ Corregir'}}]}}}) }}"
+      },
+      "id": "n40",
+      "name": "HTTP: Send Buttons (datos)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.1,
+      "position": [
+        5700,
+        800
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "VjS0nBfyxa3gNj3C",
+          "name": "Header Auth account"
+        }
+      },
+      "onError": "continueRegularOutput",
+      "disabled": false
+    },
+    {
+      "parameters": {
+        "jsCode": "const item = $input.first().json;\nconst cedula_raw = item.step_params?.cedula || item.ai_parsed?.datos_extraidos?.cedula || item.datos_lead?.cedula || '';\nconst cedula = cedula_raw.replace(/[-\\s]/g, '');\n\nif (!cedula || cedula.length !== 11) {\n  return [{ json: { ...item, cedula_valida: false, cedula_limpia: cedula_raw, cedula_error: 'Formato incorrecto. Debe tener 11 d�gitos. Ejemplo: 031-0407547-8' } }];\n}\nif (!/^\\d{11}$/.test(cedula)) {\n  return [{ json: { ...item, cedula_valida: false, cedula_limpia: cedula_raw, cedula_error: 'Solo debe contener d�gitos.' } }];\n}\n\nconst INVALIDAS = ['12345678901','11111111111','00000000000','99999999999','22222222222','33333333333','44444444444','55555555555'];\nif (INVALIDAS.includes(cedula)) {\n  return [{ json: { ...item, cedula_valida: false, cedula_limpia: cedula, cedula_error: 'C�dula no v�lida. Por favor verifica el n�mero.' } }];\n}\n\nconst mult = [1,2,1,2,1,2,1,2,1,2];\nlet suma = 0;\nfor (let i = 0; i < 10; i++) {\n  let prod = parseInt(cedula[i]) * mult[i];\n  if (prod > 9) prod -= 9;\n  suma += prod;\n}\nconst digito_calc = (10 - (suma % 10)) % 10;\nconst digito_real = parseInt(cedula[10]);\n\nif (digito_calc !== digito_real) {\n  return [{ json: { ...item, cedula_valida: false, cedula_limpia: cedula, cedula_error: 'C�dula no v�lida. Verifica que est� bien escrita.' } }];\n}\n\nconst cedula_fmt = cedula.slice(0,3) + '-' + cedula.slice(3,10) + '-' + cedula[10];\nreturn [{ json: { ...item, cedula_valida: true, cedula_limpia: cedula_fmt, cedula_error: null } }];"
+      },
+      "id": "n41",
+      "name": "Code: Validador Cedula (N5)",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        5300,
+        800
+      ],
+      "disabled": false
+    },
+    {
+      "parameters": {
+        "jsCode": "const item = $input.first().json;\nconst raw = (item.step_params?.provincia || item.ai_parsed?.datos_extraidos?.provincia || item.datos_lead?.provincia || '').trim();\nconst rawL = raw.toLowerCase().normalize('NFD').replace(/[\\u0300-\\u036f]/g, '');\n\nconst PROVINCIAS = ['Azua','Bahoruco','Barahona','Dajab�n','Distrito Nacional','Duarte','El Seibo','El�as Pi�a','Espaillat','Hato Mayor','Hermanas Mirabal','Independencia','La Altagracia','La Romana','La Vega','Mar�a Trinidad S�nchez','Monse�or Nouel','Monte Cristi','Monte Plata','Pedernales','Peravia','Puerto Plata','Saman�','San Crist�bal','San Jos� de Ocoa','San Juan','San Pedro de Macor�s','S�nchez Ram�rez','Santiago','Santiago Rodr�guez','Santo Domingo','Valverde'];\n\nconst SECTORES = {\n  'gurabo':'Santiago','cerros de gurabo':'Santiago','jacagua':'Santiago','pontezuela':'Santiago','tamboril':'Santiago','navarrete':'Santiago','pekin':'Santiago','la otra banda':'Santiago','cienfuegos':'Santiago',\n  'piantini':'Distrito Nacional','naco':'Distrito Nacional','gazcue':'Distrito Nacional','arroyo hondo':'Distrito Nacional','evaristo morales':'Distrito Nacional','serralles':'Distrito Nacional','bella vista':'Distrito Nacional','los cacicazgos':'Distrito Nacional',\n  'los mina':'Santo Domingo','villa mella':'Santo Domingo','san isidro':'Santo Domingo','boca chica':'Santo Domingo','guerra':'Santo Domingo','sabana perdida':'Santo Domingo','herrera':'Santo Domingo','capotillo':'Santo Domingo',\n  'bavaro':'La Altagracia','punta cana':'La Altagracia','higuey':'La Altagracia','hig�ey':'La Altagracia','bayahibe':'La Altagracia','cap cana':'La Altagracia',\n  'sosua':'Puerto Plata','cabarete':'Puerto Plata','luperon':'Puerto Plata',\n  'moca':'Espaillat','cotui':'S�nchez Ram�rez','bonao':'Monse�or Nouel','constanza':'La Vega','jarabacoa':'La Vega',\n  'la romana':'La Romana','san pedro':'San Pedro de Macor�s'\n};\n\nfor (const prov of PROVINCIAS) {\n  const pL = prov.toLowerCase().normalize('NFD').replace(/[\\u0300-\\u036f]/g,'');\n  if (rawL === pL || rawL.includes(pL) || pL.includes(rawL)) {\n    return [{ json: { ...item, provincia_normalizada: prov, sector_detectado: null, provincia_valida: true } }];\n  }\n}\n\nfor (const [sector, provincia] of Object.entries(SECTORES)) {\n  const sL = sector.normalize('NFD').replace(/[\\u0300-\\u036f]/g,'');\n  if (rawL.includes(sL) || sL.includes(rawL)) {\n    return [{ json: { ...item, provincia_normalizada: provincia, sector_detectado: raw, provincia_valida: true } }];\n  }\n}\n\nreturn [{ json: { ...item, provincia_normalizada: raw, sector_detectado: null, provincia_valida: false, provincia_warning: 'Provincia \"'+raw+'\" no reconocida. Se guardar� tal cual.' } }];"
+      },
+      "id": "n42",
+      "name": "Code: Mapeo Provincia (N6)",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        5500,
+        800
+      ],
+      "disabled": false
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ 'https://graph.facebook.com/v20.0/' + $json.phone_number_id + '/messages' }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "options": {
+          "timeout": 15000
+        },
+        "contentType": "json",
+        "jsonBody": "={{ JSON.stringify({messaging_product:'whatsapp',recipient_type:'individual',to:$json.sender_phone,type:'location',location:{longitude:-70.6896,latitude:19.4566,name:\"Charlie's Motors\",address:'Av. Estrella Sadhalá #35, Santiago, República Dominicana'}}) }}"
+      },
+      "id": "n43",
+      "name": "HTTP: Send Location",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.1,
+      "position": [
+        5300,
+        1000
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "VjS0nBfyxa3gNj3C",
+          "name": "Header Auth account"
+        }
+      },
+      "onError": "continueRegularOutput",
+      "disabled": false
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ 'https://graph.facebook.com/v20.0/' + $json.phone_number_id + '/messages' }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "options": {
+          "timeout": 15000
+        },
+        "contentType": "json",
+        "jsonBody": "={{ JSON.stringify({messaging_product:'whatsapp',recipient_type:'individual',to:$json.sender_phone,type:'interactive',interactive:{type:'button',body:{text:'Un asesor de Charlie\\'s Motors se comunicará contigo pronto. ¿Cuándo prefieres que te llamen?'},action:{buttons:[{type:'reply',reply:{id:'btn_horario_manana',title:'Mañana (9am-12pm)'}},{type:'reply',reply:{id:'btn_horario_tarde',title:'Tarde (2pm-6pm)'}},{type:'reply',reply:{id:'btn_horario_cualquier',title:'Cualquier hora'}}]}}}) }}"
+      },
+      "id": "n44",
+      "name": "HTTP: Send Handoff",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.1,
+      "position": [
+        5300,
+        1200
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "VjS0nBfyxa3gNj3C",
+          "name": "Header Auth account"
+        }
+      },
+      "onError": "continueRegularOutput",
+      "disabled": false
+    },
+    {
+      "parameters": {
+        "jsCode": "const item   = $input.first().json;\nlet _dl = {};\ntry { _dl = typeof item.datos_lead === 'string' ? JSON.parse(item.datos_lead) : (item.datos_lead || {}); } catch(e) {}\nconst datos  = {\n  ..._dl,\n  modo_inicial:          item.modo_inicial          || _dl.modo_inicial,\n  cedula_valida:         item.cedula_valida          !== undefined ? item.cedula_valida : _dl.cedula_valida,\n  provincia_normalizada: item.provincia_normalizada  || _dl.provincia_normalizada,\n  nombre:                item.nombre                 || _dl.nombre\n};\n\nlet score_intencion = 5;\nif (datos.modo_inicial === 'directo') { score_intencion = datos.vehiculo_anio ? 20 : 15; }\nelse if (datos.modo_inicial === 'exploratorio') { score_intencion = 10; }\nif (datos.es_consulta_directa_inicial) score_intencion = Math.min(20, score_intencion + 3);\n\nlet score_datos = 0;\nif (datos.cedula && datos.cedula_valida !== false)     score_datos += 8;\nif (datos.nombre && datos.nombre.includes(' '))        score_datos += 5;\nelse if (datos.nombre)                                 score_datos += 3;\nif (datos.provincia_normalizada)                       score_datos += 4;\nif (datos.ingresos)                                    score_datos += 4;\nif (datos.situacion_laboral)                           score_datos += 4;\nscore_datos = Math.min(25, score_datos);\n\nlet score_engagement = 0;\nconst t_prom = datos.tiempo_respuesta_promedio_seg || 999;\nif      (t_prom <  30) score_engagement += 10;\nelse if (t_prom < 120) score_engagement += 5;\nelse if (t_prom < 300) score_engagement += 2;\nif (!datos.abandono_detectado)   score_engagement += 5;\nif (!datos.solicito_asesor_temp) score_engagement += 5;\nconst rep = datos.intentos_clarif || 0;\nif      (rep >= 3) score_engagement -= 10;\nelse if (rep >= 1) score_engagement -= 4;\nscore_engagement = Math.max(0, Math.min(20, score_engagement));\n\nlet score_financiero = 0;\nif (datos.metodo_pago === 'CONTADO') {\n  score_financiero = 20;\n} else if (datos.metodo_pago === 'FINANCIAMIENTO') {\n  if      (datos.credito === 'EXCELENTE') score_financiero = 15;\n  else if (datos.credito === 'REGULAR')   score_financiero = 8;\n  else if (datos.credito === 'PROBLEMAS') score_financiero = 3;\n  else                                    score_financiero = 5;\n  if      (datos.ingresos === 'mas_80k')  score_financiero = Math.min(20, score_financiero + 5);\n  else if (datos.ingresos === '50_80k')   score_financiero = Math.min(20, score_financiero + 3);\n  if ((datos.inicial_porcentaje || 0) >= 30) score_financiero = Math.min(20, score_financiero + 3);\n}\nscore_financiero = Math.min(20, score_financiero);\n\nlet score_tradein = 0;\nif (datos.trade_in === true || datos.trade_in_marca) {\n  score_tradein = (datos.trade_in_fotos_count || 0) > 0 ? 15 : 10;\n}\n\nconst score_raw = score_intencion + score_datos + score_engagement + score_financiero + score_tradein;\nlet score_final = Math.max(0, Math.min(100, score_raw));\nif (datos.es_recurrente_completado && score_financiero >= 8) score_final = Math.min(100, score_final + 15);\nlet _duracion_min = 0;\ntry { const _ls = $('Code: Load Lead State').first().json; if (_ls.created_at_ts) _duracion_min = (Date.now()/1000 - _ls.created_at_ts) / 60; } catch(e) {}\nif (_duracion_min > 20)     score_final = Math.max(0,   score_final - 8);\nscore_final = Math.max(0, Math.min(100, score_final));\n\nlet nivel_lead, clasificacion;\nif      (score_final >= 86) { nivel_lead = 'HOT_LEAD'; clasificacion = 'VIP'; }\nelse if (score_final >= 61) { nivel_lead = 'CALIENTE'; clasificacion = 'VIP'; }\nelse if (score_final >= 31) { nivel_lead = 'TIBIO';    clasificacion = 'TIBIO'; }\nelse                        { nivel_lead = 'FRIO';     clasificacion = 'FRIO'; }\n\nconst score_desglose = { intencion: { score: score_intencion, max: 20 }, datos: { score: score_datos, max: 25 }, engagement: { score: score_engagement, max: 20 }, financiero: { score: score_financiero, max: 20 }, tradein: { score: score_tradein, max: 15 }, ajustes: { score: score_final - score_raw } };\n\nreturn [{ json: { ...item, lead_score: score_final, nivel_lead, clasificacion, score_desglose } }];"
+      },
+      "id": "n45",
+      "name": "Code: Lead Scoring (N9)",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        6100,
+        380
+      ],
+      "disabled": false
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "WITH existing AS (\n  SELECT id FROM chm_leads_estado WHERE sender_phone = $1 LIMIT 1\n),\nupd AS (\n  UPDATE chm_leads_estado SET\n    paso_actual            = $2,\n    datos_lead             = datos_lead || $3::jsonb,\n    nombre                 = COALESCE($4, nombre),\n    modo_inicial           = COALESCE(modo_inicial, $5),\n    vehiculo_interes       = COALESCE($6, vehiculo_interes),\n    handoff_activo         = $7::boolean,\n    completado             = $8::boolean,\n    lead_score             = $9::integer,\n    nivel_lead             = $10,\n    conversaciones_previas = conversaciones_previas + 1,\n    updated_at             = NOW()\n  WHERE id = (SELECT id FROM existing)\n  RETURNING id, 'updated' AS action\n),\nins AS (\n  INSERT INTO chm_leads_estado\n    (sender_phone, paso_actual, datos_lead, nombre, modo_inicial, vehiculo_interes,\n     handoff_activo, completado, lead_score, nivel_lead, conversaciones_previas,\n     created_at, updated_at)\n  SELECT $1, $2, $3::jsonb, $4, $5, $6,\n         $7::boolean, $8::boolean, $9::integer, $10, 1, NOW(), NOW()\n  WHERE NOT EXISTS (SELECT 1 FROM existing)\n  RETURNING id, 'inserted' AS action\n)\nSELECT id, action FROM upd UNION ALL SELECT id, action FROM ins",
+        "options": {
+          "queryReplacement": "={{ [$json.sender_phone, $json.paso_actual||0, JSON.stringify({...($json.datos_lead||{}), ...($json.ai_parsed?.datos_extraidos||{}), cedula: $json.cedula_limpia||($json.datos_lead?.cedula)||null, cedula_valida: $json.cedula_valida||($json.datos_lead?.cedula_valida)||null, provincia_normalizada: $json.provincia_normalizada||($json.datos_lead?.provincia_normalizada)||null, vehiculos_vistos: $json.vehiculos_vistos_actualizados||($json.datos_lead?.vehiculos_vistos)||[]}), $json.nombre||null, $json.modo_inicial||null, $json.vehiculo_interes||$json.vehiculo?.nombre||null, $json.handoff_activo||false, $json.completado||false, $json.lead_score||0, $json.nivel_lead||'FRIO'] }}",
+          "connectionTimeout": 10
+        }
+      },
+      "id": "n46",
+      "name": "PG: Save Lead State",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        6300,
+        380
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "mmfh11Zh1Hs0M63N",
+          "name": "realtygo_postgres"
+        }
+      },
+      "onError": "continueRegularOutput",
+      "disabled": false
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT liberar_lock($1)",
+        "options": {
+          "queryReplacement": "={{ [$('Code: Parse & Route').first().json.sender_phone] }}",
+          "connectionTimeout": 10
+        }
+      },
+      "id": "n47",
+      "name": "PG: Release Lock",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        6500,
+        380
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "mmfh11Zh1Hs0M63N",
+          "name": "realtygo_postgres"
+        }
+      },
+      "onError": "continueRegularOutput",
+      "disabled": false
+    },
+    {
+      "parameters": {
+        "sendTo": "realtygo33@gmail.com",
+        "subject": "={{ ($json.clasificacion === 'VIP' || $json.nivel_lead === 'HOT_LEAD') ? '?? LEAD VIP [' + ($json.nivel_lead||'') + '] - ' + ($json.nombre||'Sin nombre') + ' | Score: ' + ($json.lead_score||0) + '/100 | ' + ($json.vehiculo_interes||$json.vehiculo?.nombre||'N/A') : 'Lead ' + ($json.nivel_lead||'NUEVO') + ' - ' + ($json.nombre||'Sin nombre') + ' | Score: ' + ($json.lead_score||0) + '/100' }}",
+        "emailType": "html",
+        "message": "={{ '<html><body style=\"font-family:Arial,sans-serif;max-width:600px\"><h2 style=\"color:#d4380d\">' + (($json.clasificacion==='VIP'||$json.nivel_lead==='HOT_LEAD') ? '?? ' : '') + 'Nuevo Lead - Charlie\\'s Motors</h2><table border=\"0\" cellpadding=\"8\" style=\"width:100%\"><tr style=\"background:#f5f5f5\"><td><b>Nombre</b></td><td>' + ($json.nombre||'N/A') + '</td></tr><tr><td><b>Tel�fono</b></td><td>' + $json.sender_phone + '</td></tr><tr style=\"background:#f5f5f5\"><td><b>Score</b></td><td>' + ($json.lead_score||0) + '/100 - ' + ($json.nivel_lead||'N/A') + '</td></tr><tr><td><b>Veh�culo</b></td><td>' + ($json.vehiculo_interes||$json.vehiculo?.nombre||'N/A') + '</td></tr><tr style=\"background:#f5f5f5\"><td><b>Modo consulta</b></td><td>' + ($json.modo_inicial||'N/A') + '</td></tr><tr><td><b>M�todo pago</b></td><td>' + ($json.datos_lead?.metodo_pago||'N/A') + '</td></tr><tr style=\"background:#f5f5f5\"><td><b>Provincia</b></td><td>' + ($json.datos_lead?.provincia_normalizada||'N/A') + '</td></tr><tr><td><b>C�dula</b></td><td>' + ($json.datos_lead?.cedula||'N/A') + '</td></tr><tr style=\"background:#f5f5f5\"><td><b>Ingresos</b></td><td>' + ($json.datos_lead?.ingresos||'N/A') + '</td></tr><tr><td><b>Handoff</b></td><td>' + ($json.handoff_activo||false) + '</td></tr></table><h3>Desglose Score</h3><pre style=\"background:#f0f0f0;padding:10px\">' + JSON.stringify($json.score_desglose||{}, null, 2) + '</pre><p style=\"color:#888;font-size:12px\">Generado por CHM Agent v2.2 - ' + new Date().toLocaleString('es-DO') + '</p></body></html>' }}",
+        "options": {},
+        "resource": "message",
+        "operation": "send"
+      },
+      "id": "n48",
+      "name": "Gmail: Send Email",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [
+        6700,
+        380
+      ],
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "5HSt1I4oP4X94GyA",
+          "name": "Gmail OAuth2"
+        }
+      },
+      "onError": "continueRegularOutput",
+      "disabled": false
+    },
+    {
+      "parameters": {
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "value": "1IWibhTHD90RCOhvyHoUGemGH2t3sJ2puU1xK8-2k-zQ",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "Leads CHM v2",
+          "mode": "id"
+        },
+        "options": {}
+      },
+      "id": "n49",
+      "name": "Google Sheets: Append",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        6900,
+        380
+      ],
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "kQBpnMFdNNDEs5iS",
+          "name": "Google Sheets account 2"
+        }
+      },
+      "onError": "continueRegularOutput",
+      "disabled": false
+    },
+    {
+      "parameters": {},
+      "id": "n50",
+      "name": "NoOp: Done",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        7100,
+        380
+      ],
+      "disabled": false
+    }
+  ],
+  "connections": {
+    "Webhook POST CHM v2": {
+      "main": [
+        [
+          {
+            "node": "Respond POST 200 OK",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Webhook GET Verify": {
+      "main": [
+        [
+          {
+            "node": "Respond GET hub.challenge",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Respond POST 200 OK": {
+      "main": [
+        [
+          {
+            "node": "Code: Parse & Route",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Code: Parse & Route": {
+      "main": [
+        [
+          {
+            "node": "IF: Skip?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "IF: Skip?": {
+      "main": [
+        [
+          {
+            "node": "NoOp: End Branch",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "IF: Status Update?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "IF: Status Update?": {
+      "main": [
+        [
+          {
+            "node": "PG: Update Status Track",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "PG: Acquire Lock",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "PG: Update Status Track": {
+      "main": [
+        [
+          {
+            "node": "NoOp: End Branch",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "PG: Acquire Lock": {
+      "main": [
+        [
+          {
+            "node": "IF: Lock Acquired?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "IF: Lock Acquired?": {
+      "main": [
+        [
+          {
+            "node": "PG: Rate Count",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "NoOp: Lock Conflict End",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "PG: Rate Count": {
+      "main": [
+        [
+          {
+            "node": "Code: Rate Limiter",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Code: Rate Limiter": {
+      "main": [
+        [
+          {
+            "node": "IF: Rate Limited?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "IF: Rate Limited?": {
+      "main": [
+        [
+          {
+            "node": "HTTP: Send Rate Warning",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "PG: Load Lead State",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "HTTP: Send Rate Warning": {
+      "main": [
+        [
+          {
+            "node": "PG: Release Lock (rate)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "PG: Release Lock (rate)": {
+      "main": [
+        [
+          {
+            "node": "NoOp: End Branch",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "PG: Load Lead State": {
+      "main": [
+        [
+          {
+            "node": "Code: Load Lead State",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Code: Load Lead State": {
+      "main": [
+        [
+          {
+            "node": "IF: Message Too Long?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "IF: Message Too Long?": {
+      "main": [
+        [
+          {
+            "node": "Code: Truncate",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "AI Agent (Gemini)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Code: Truncate": {
+      "main": [
+        [
+          {
+            "node": "AI Agent (Gemini)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Gemini Chat Model": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "AI Agent (Gemini)",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "PG Memory (Gemini)": {
+      "ai_memory": [
+        [
+          {
+            "node": "AI Agent (Gemini)",
+            "type": "ai_memory",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "AI Agent (Gemini)": {
+      "main": [
+        [
+          {
+            "node": "IF: Gemini Error?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "IF: Gemini Error?": {
+      "main": [
+        [
+          {
+            "node": "AI Agent (Haiku fallback)",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Code: Parse AI Output",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Anthropic Chat Model": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "AI Agent (Haiku fallback)",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "PG Memory (Haiku)": {
+      "ai_memory": [
+        [
+          {
+            "node": "AI Agent (Haiku fallback)",
+            "type": "ai_memory",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "AI Agent (Haiku fallback)": {
+      "main": [
+        [
+          {
+            "node": "Code: Parse AI Output",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Code: Parse AI Output": {
+      "main": [
+        [
+          {
+            "node": "Code: Decisor de Paso",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Code: Decisor de Paso": {
+      "main": [
+        [
+          {
+            "node": "Code: Route Classifier",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Code: Route Classifier": {
+      "main": [
+        [
+          {
+            "node": "Switch: Route",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Switch: Route": {
+      "main": [
+        [
+          {
+            "node": "HTTP: Send Text",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "PG: Buscar Vehiculo",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "PG: Exploratorio",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Code: Validador Cedula (N5)",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "HTTP: Send Location",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "HTTP: Send Handoff",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "HTTP: Send Text": {
+      "main": [
+        [
+          {
+            "node": "Code: Lead Scoring (N9)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "PG: Buscar Vehiculo": {
+      "main": [
+        [
+          {
+            "node": "Code: Buscar Vehiculo (N7)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "PG: Exploratorio": {
+      "main": [
+        [
+          {
+            "node": "Code: Paginacion Exploratoria (N8)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Code: Buscar Vehiculo (N7)": {
+      "main": [
+        [
+          {
+            "node": "HTTP: Send Vehicle Cards",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "HTTP: Send Vehicle Cards": {
+      "main": [
+        [
+          {
+            "node": "Code: Lead Scoring (N9)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Code: Paginacion Exploratoria (N8)": {
+      "main": [
+        [
+          {
+            "node": "HTTP: Send Explore Cards",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "HTTP: Send Explore Cards": {
+      "main": [
+        [
+          {
+            "node": "Code: Lead Scoring (N9)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Code: Validador Cedula (N5)": {
+      "main": [
+        [
+          {
+            "node": "Code: Mapeo Provincia (N6)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Code: Mapeo Provincia (N6)": {
+      "main": [
+        [
+          {
+            "node": "HTTP: Send Buttons (datos)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "HTTP: Send Buttons (datos)": {
+      "main": [
+        [
+          {
+            "node": "Code: Lead Scoring (N9)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "HTTP: Send Location": {
+      "main": [
+        [
+          {
+            "node": "Code: Lead Scoring (N9)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "HTTP: Send Handoff": {
+      "main": [
+        [
+          {
+            "node": "Code: Lead Scoring (N9)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Code: Lead Scoring (N9)": {
+      "main": [
+        [
+          {
+            "node": "PG: Save Lead State",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "PG: Save Lead State": {
+      "main": [
+        [
+          {
+            "node": "PG: Release Lock",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "PG: Release Lock": {
+      "main": [
+        [
+          {
+            "node": "Gmail: Send Email",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Gmail: Send Email": {
+      "main": [
+        [
+          {
+            "node": "Google Sheets: Append",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Google Sheets: Append": {
+      "main": [
+        [
+          {
+            "node": "NoOp: Done",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "callerPolicy": "any",
+    "availableInMCP": false
+  },
+  "staticData": null,
+  "meta": null,
+  "pinData": null,
+  "versionId": "5bc1d215-6c0c-49cc-95ed-e04ce245c9dd",
+  "activeVersionId": null,
+  "versionCounter": 126,
+  "triggerCount": 0,
+  "shared": [
+    {
+      "updatedAt": "2026-05-02T23:47:24.113Z",
+      "createdAt": "2026-05-02T23:47:24.113Z",
+      "role": "workflow:owner",
+      "workflowId": "MkbbyCUccrh0hpQP",
+      "projectId": "mJxPHG7lMFl0eKmb",
+      "project": {
+        "updatedAt": "2026-04-21T15:17:49.747Z",
+        "createdAt": "2026-03-26T17:42:23.840Z",
+        "id": "mJxPHG7lMFl0eKmb",
+        "name": "Realty Go <realtygo33@gmail.com>",
+        "type": "personal",
+        "icon": null,
+        "description": null,
+        "projectRelations": [
+          {
+            "updatedAt": "2026-03-26T17:42:23.840Z",
+            "createdAt": "2026-03-26T17:42:23.840Z",
+            "userId": "f2405a68-dad8-4bfc-a73b-64007ed18ef6",
+            "projectId": "mJxPHG7lMFl0eKmb",
+            "user": {
+              "updatedAt": "2026-05-05T15:00:15.000Z",
+              "createdAt": "2026-03-26T17:42:23.414Z",
+              "id": "f2405a68-dad8-4bfc-a73b-64007ed18ef6",
+              "email": "realtygo33@gmail.com",
+              "firstName": "Realty",
+              "lastName": "Go",
+              "personalizationAnswers": {
+                "version": "v4",
+                "personalization_survey_submitted_at": "2026-03-26T19:49:35.121Z",
+                "personalization_survey_n8n_version": "1.123.21",
+                "companySize": "<20",
+                "companyType": "systems-integrator",
+                "role": "business-owner",
+                "reportedSource": "youtube"
+              },
+              "settings": {
+                "userActivated": true,
+                "easyAIWorkflowOnboarded": true,
+                "firstSuccessfulWorkflowId": "V2M8rDWRELLjoCNM",
+                "userActivatedAt": 1774650207050,
+                "npsSurvey": {
+                  "responded": true,
+                  "lastShownAt": 1774968361442
+                }
+              },
+              "disabled": false,
+              "mfaEnabled": false,
+              "lastActiveAt": "2026-05-05",
+              "isPending": false
+            }
+          }
+        ]
+      }
+    }
+  ],
+  "tags": [],
+  "activeVersion": null
+}
